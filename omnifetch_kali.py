@@ -410,6 +410,14 @@ def open_app_window(url: str):
         )
     else:
         webbrowser.open(url)
+
+
+def get_lan_ip() -> str:
+    """Return this machine's local Wi-Fi IP address for --lan mode."""
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
         s.close()
         return ip
     except Exception:
