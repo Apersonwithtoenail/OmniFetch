@@ -774,288 +774,828 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0a0a0c" />
+  <meta name="theme-color" content="#09090b" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <title>OmniFetch</title>
   <style>
     :root {
-      --bg: #0a0a0c;
-      --card: #121216;
-      --card-2: #191920;
-      --border: #252530;
+      --bg: #08080a;
+      --surface: rgba(20, 20, 24, 0.88);
+      --surface-solid: #121216;
+      --surface-2: #18181e;
+      --surface-hover: #202028;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
       --text: #f4f4f6;
-      --muted: #8b8b9e;
-      --accent: #ffffff;
-      --accent-text: #0a0a0c;
-      --green: #34d399;
-      --amber: #fbbf24;
-      --red: #fb7185;
+      --text-2: #a1a1b3;
+      --muted: #6c6c7e;
+      --primary: #fafafa;
+      --primary-text: #09090b;
+      --green: #10b981;
+      --green-soft: rgba(16, 185, 129, 0.12);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.12);
+      --red: #f43f5e;
+      --red-soft: rgba(244, 63, 94, 0.12);
+      --radius-lg: 20px;
+      --radius-md: 14px;
+      --radius-sm: 10px;
+      --shadow: 0 20px 50px -20px rgba(0, 0, 0, 0.75);
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      min-height: 100vh;
-      padding: 24px 16px 48px;
-      line-height: 1.45;
-    }
-    .wrap { max-width: 680px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
-    header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; letter-spacing: -0.02em; }
-    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); }
-    .dot.warn { background: var(--amber); }
-    .save-path { font-size: 12px; color: var(--muted); font-family: ui-monospace, monospace; background: var(--card); border: 1px solid var(--border); padding: 6px 10px; border-radius: 10px; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .hdr-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
-    .btn-sm { padding: 6px 10px; font-size: 11.5px; border-radius: 10px; }
 
-    details.meta-box {
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 10px 12px;
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      min-height: 100vh;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      line-height: 1.45;
+      overflow-x: hidden;
     }
-    details.meta-box summary {
-      font-size: 12.5px;
+
+    body {
+      background-image:
+        radial-gradient(ellipse 75% 42% at 50% -8%, rgba(16, 185, 129, 0.12), transparent 70%),
+        radial-gradient(ellipse 50% 35% at 85% 15%, rgba(255, 255, 255, 0.035), transparent 65%);
+      padding: 20px 16px 48px;
+    }
+
+    .wrap {
+      max-width: 640px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* ---------- Top App Bar ---------- */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 4px 2px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: -0.03em;
+    }
+    .brand-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: linear-gradient(145deg, #1d1d24, #111115);
+      border: 1px solid var(--border-strong);
+      display: grid;
+      place-items: center;
+      color: var(--green);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+    .brand-status {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 10px var(--green);
+    }
+    .brand-status.warn {
+      background: var(--amber);
+      box-shadow: 0 0 10px var(--amber);
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--text-2);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.16s ease;
+      white-space: nowrap;
+    }
+    .icon-btn:hover {
+      background: rgba(255, 255, 255, 0.07);
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+    .icon-btn:disabled { opacity: 0.45; cursor: default; }
+    .icon-btn.ok { color: var(--green); border-color: rgba(16, 185, 129, 0.35); background: var(--green-soft); }
+
+    /* ---------- Search / URL Pill ---------- */
+    .search-shell {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 6px 6px 14px;
+      border-radius: 18px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+      backdrop-filter: blur(16px);
+    }
+    .search-shell:focus-within {
+      border-color: rgba(255, 255, 255, 0.24);
+      box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.05), var(--shadow);
+    }
+    .search-icon {
+      color: var(--muted);
+      flex-shrink: 0;
+      display: flex;
+    }
+    .search-input {
+      flex: 1;
+      min-width: 0;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--text);
+      font-size: 14px;
+      padding: 8px 4px;
+    }
+    .search-input::placeholder { color: var(--muted); }
+
+    .ghost-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 11px;
+      border: none;
+      background: transparent;
+      color: var(--text-2);
+      font-size: 12px;
       font-weight: 600;
       cursor: pointer;
-      list-style: none;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      color: var(--text);
+      transition: background 0.15s, color 0.15s;
     }
-    details.meta-box summary::-webkit-details-marker { display: none; }
-    .meta-fields {
-      margin-top: 12px;
-      padding-top: 10px;
-      border-top: 1px solid var(--border);
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-    }
-    .field { display: flex; flex-direction: column; gap: 4px; }
-    .field label { font-size: 11px; color: var(--muted); }
-    .field input { padding: 8px 10px; font-size: 12.5px; border-radius: 9px; }
-    .checks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 14px; padding-top: 4px; font-size: 12px; color: var(--muted); }
-    .checks label { display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text); }
-    .checks input[type="checkbox"] { accent-color: var(--green); width: 14px; height: 14px; }
+    .ghost-btn:hover { background: rgba(255, 255, 255, 0.07); color: var(--text); }
 
-    .card {
-      background: var(--card);
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 38px;
+      padding: 0 18px;
+      border-radius: 12px;
+      border: none;
+      background: var(--primary);
+      color: var(--primary-text);
+      font-size: 13px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+      cursor: pointer;
+      transition: transform 0.12s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+      white-space: nowrap;
+    }
+    .btn-primary:hover { opacity: 0.92; box-shadow: 0 6px 20px -6px rgba(255, 255, 255, 0.45); }
+    .btn-primary:active { transform: scale(0.985); }
+    .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; box-shadow: none; }
+
+    .btn-download {
+      width: 100%;
+      height: 46px;
+      border-radius: 14px;
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    /* ---------- Empty Hint ---------- */
+    .empty-hint {
+      text-align: center;
+      padding: 28px 16px;
+      color: var(--muted);
+      font-size: 13px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .site-pills {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px;
+    }
+    .site-pill {
+      font-size: 11px;
+      color: var(--text-2);
+      padding: 3px 9px;
+      border-radius: 999px;
       border: 1px solid var(--border);
-      border-radius: 18px;
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    /* ---------- Alerts / Banners ---------- */
+    .notice {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      font-size: 12px;
+      line-height: 1.45;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--text-2);
+    }
+    .notice svg { flex-shrink: 0; margin-top: 1px; }
+    .notice.ok { border-color: rgba(16, 185, 129, 0.28); background: var(--green-soft); color: #a7f3d0; }
+    .notice.warn { border-color: rgba(245, 158, 11, 0.28); background: var(--amber-soft); color: #fde68a; }
+    .notice.err { border-color: rgba(244, 63, 94, 0.32); background: var(--red-soft); color: #fecdd3; }
+
+    /* ---------- Main Surface Card ---------- */
+    .card {
+      position: relative;
+      overflow: hidden;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
       padding: 18px;
       display: flex;
       flex-direction: column;
+      gap: 16px;
+      box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+      backdrop-filter: blur(18px);
+      animation: fadeUp 0.22s ease;
+    }
+
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Blurred artwork glow inside media card */
+    .hero-glow {
+      position: absolute;
+      inset: -40px -40px auto -40px;
+      height: 180px;
+      background-size: cover;
+      background-position: center;
+      filter: blur(55px) saturate(1.4);
+      opacity: 0.2;
+      pointer-events: none;
+      z-index: 0;
+    }
+    .card > *:not(.hero-glow) { position: relative; z-index: 1; }
+
+    /* ---------- Media Header ---------- */
+    .media-head {
+      display: flex;
       gap: 14px;
+      align-items: center;
     }
-    .row { display: flex; gap: 8px; align-items: center; }
-    input[type="text"] {
-      flex: 1;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      color: var(--text);
-      padding: 12px 14px;
+    .thumb-wrap {
+      position: relative;
+      width: 112px;
+      height: 68px;
       border-radius: 12px;
-      font-size: 14px;
-      outline: none;
+      overflow: hidden;
+      flex-shrink: 0;
+      background: #0d0d11;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+    }
+    .thumb {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .thumb-dur {
+      position: absolute;
+      right: 5px;
+      bottom: 5px;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: rgba(0, 0, 0, 0.78);
+      backdrop-filter: blur(6px);
+      font-size: 10.5px;
+      font-weight: 600;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      color: #fff;
+    }
+    .meta-col {
       min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
     }
-    input[type="text"]:focus { border-color: #525264; }
-    button {
+    .media-title {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.3;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+    }
+    .media-sub {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 7px;
+      font-size: 12px;
+      color: var(--text-2);
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.06);
       border: 1px solid var(--border);
-      background: var(--card-2);
-      color: var(--text);
-      padding: 11px 16px;
-      border-radius: 12px;
+      color: var(--text-2);
+    }
+    .badge.lossless {
+      color: var(--green);
+      border-color: rgba(16, 185, 129, 0.35);
+      background: var(--green-soft);
+    }
+
+    /* ---------- Segmented Mode Switcher ---------- */
+    .seg {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 13px;
+      background: rgba(0, 0, 0, 0.38);
+      border: 1px solid var(--border);
+    }
+    .seg button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      height: 36px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
-      transition: opacity 0.15s, background 0.15s, border-color 0.15s;
-      white-space: nowrap;
+      transition: all 0.16s ease;
     }
-    button:hover { background: #22222b; }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
-    button.primary {
-      background: var(--accent);
-      color: var(--accent-text);
-      border-color: var(--accent);
+    .seg button:hover { color: var(--text-2); }
+    .seg button.active {
+      background: var(--surface-2);
+      border-color: var(--border-strong);
+      color: var(--text);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
     }
-    button.primary:hover { opacity: 0.9; background: var(--accent); }
 
-    .banner {
-      font-size: 12.5px;
-      padding: 11px 13px;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-      background: var(--card-2);
+    /* ---------- Section Labels & Option Grids ---------- */
+    .section-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
       color: var(--muted);
     }
-    .banner.warn { border-color: rgba(251,191,36,0.3); background: rgba(251,191,36,0.08); color: #fde68a; }
-    .banner.err { border-color: rgba(251,113,133,0.35); background: rgba(251,113,133,0.1); color: #fecdd3; }
-    .banner.ok { border-color: rgba(52,211,153,0.3); background: rgba(52,211,153,0.08); color: #a7f3d0; }
 
-    .media-head { display: flex; gap: 14px; align-items: center; }
-    .thumb { width: 120px; height: 68px; border-radius: 10px; object-fit: cover; background: var(--bg); border: 1px solid var(--border); flex-shrink: 0; }
-    .meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
-    .title { font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-    .sub { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px; }
-    .pill-tag { font-family: ui-monospace, monospace; font-size: 11px; padding: 2px 7px; border-radius: 6px; background: var(--card-2); border: 1px solid var(--border); color: var(--text); }
-    .pill-tag.lossless { border-color: rgba(52,211,153,0.4); color: var(--green); }
+    .opt-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+      gap: 8px;
+    }
+    .opt-grid.cols-3 { grid-template-columns: repeat(3, 1fr); }
 
-    .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: var(--bg); padding: 4px; border-radius: 12px; border: 1px solid var(--border); }
-    .seg button { background: transparent; border: none; padding: 9px; color: var(--muted); }
-    .seg button.active { background: var(--card-2); color: var(--text); border: 1px solid var(--border); }
-
-    .label { font-size: 11.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
     .opt {
+      position: relative;
       text-align: left;
-      padding: 10px 11px;
-      border-radius: 12px;
-      background: var(--bg);
+      padding: 10px 12px;
+      border-radius: 13px;
+      background: rgba(255, 255, 255, 0.025);
       border: 1px solid var(--border);
+      color: var(--text);
       display: flex;
       flex-direction: column;
       gap: 2px;
+      cursor: pointer;
+      transition: all 0.15s ease;
     }
-    .opt.active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+    .opt:hover {
+      background: rgba(255, 255, 255, 0.055);
+      border-color: var(--border-strong);
+      transform: translateY(-1px);
+    }
+    .opt.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-text);
+      box-shadow: 0 6px 20px -8px rgba(255, 255, 255, 0.45);
+      transform: none;
+    }
+    .opt-title { font-size: 13px; font-weight: 700; letter-spacing: -0.01em; }
+    .opt-sub {
+      font-size: 11px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      font-variant-numeric: tabular-nums;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .opt.active .opt-sub { color: #52525b; }
-    .opt-title { font-size: 13px; font-weight: 700; }
-    .opt-sub { font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace; }
 
-    .jobs { display: flex; flex-direction: column; gap: 10px; }
+    /* ---------- Tags, Cover & Lyrics Strip ---------- */
+    .extras-panel {
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: rgba(0, 0, 0, 0.24);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .extras-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .toggle-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .pill-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.025);
+      color: var(--muted);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.15s ease;
+    }
+    .pill-toggle input { display: none; }
+    .pill-toggle .t-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--muted);
+      transition: background 0.15s;
+    }
+    .pill-toggle.on {
+      border-color: rgba(16, 185, 129, 0.35);
+      background: var(--green-soft);
+      color: #d1fae5;
+    }
+    .pill-toggle.on .t-dot {
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+    }
+
+    .edit-tags-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-2);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 4px 6px;
+      border-radius: 7px;
+      transition: color 0.15s, background 0.15s;
+    }
+    .edit-tags-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
+
+    .meta-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 10.5px; font-weight: 600; color: var(--muted); }
+    .field input {
+      width: 100%;
+      background: rgba(0, 0, 0, 0.42);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 7px 10px;
+      color: var(--text);
+      font-size: 12.5px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    .field input:focus { border-color: var(--border-strong); }
+
+    /* ---------- Downloads Queue ---------- */
+    .jobs-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
     .job {
-      background: var(--bg);
+      background: rgba(0, 0, 0, 0.34);
       border: 1px solid var(--border);
       border-radius: 14px;
       padding: 12px 14px;
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 9px;
     }
-    .job-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-    .job-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .job-stage { font-size: 11.5px; color: var(--muted); font-family: ui-monospace, monospace; }
-    .bar { height: 5px; width: 100%; background: var(--card-2); border-radius: 99px; overflow: hidden; }
-    .bar-fill { height: 100%; background: var(--accent); transition: width 0.25s; }
+    .job-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .job-name {
+      font-size: 13px;
+      font-weight: 600;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    .job-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .job-pct {
+      font-size: 11.5px;
+      font-weight: 600;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-2);
+    }
+    .job-link {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--green);
+      text-decoration: none;
+      padding: 3px 8px;
+      border-radius: 7px;
+      background: var(--green-soft);
+      border: 1px solid rgba(16, 185, 129, 0.25);
+      cursor: pointer;
+    }
+    .job-link:hover { background: rgba(16, 185, 129, 0.2); }
+    .job-stage {
+      font-size: 11.5px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, monospace;
+    }
+    .bar {
+      height: 5px;
+      width: 100%;
+      background: rgba(255, 255, 255, 0.06);
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, #e4e4e7, #ffffff);
+      transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
     .bar-fill.done { background: var(--green); }
     .bar-fill.err { background: var(--red); }
-    a.dl-link { font-size: 12px; font-weight: 600; color: var(--green); text-decoration: none; }
-    a.dl-link:hover { text-decoration: underline; }
+
+    /* Spinner */
+    .spin {
+      width: 14px;
+      height: 14px;
+      border: 2px solid rgba(9, 9, 11, 0.25);
+      border-top-color: #09090b;
+      border-radius: 50%;
+      animation: rot 0.7s linear infinite;
+    }
+    @keyframes rot { to { transform: rotate(360deg); } }
+
     .hidden { display: none !important; }
 
     @media (max-width: 520px) {
       .media-head { flex-direction: column; align-items: flex-start; }
-      .thumb { width: 100%; height: 160px; }
-      header { flex-direction: column; align-items: flex-start; }
-      .save-path { max-width: 100%; }
+      .thumb-wrap { width: 100%; height: 170px; }
+      .meta-grid { grid-template-columns: 1fr; }
+      .topbar { flex-wrap: wrap; }
     }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <header>
+
+    <!-- TOP BAR -->
+    <header class="topbar">
       <div class="brand">
-        <span id="status-dot" class="dot"></span>
+        <div class="brand-icon">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v12m0 0l-5-5m5 5l5-5M5 20h14"/>
+          </svg>
+        </div>
         <span>OmniFetch</span>
+        <span id="status-dot" class="brand-status" title="Local engine ready"></span>
       </div>
-      <div class="hdr-right">
-        <div id="save-path" class="save-path" title="Download folder">~/Downloads/OmniFetch</div>
-        <button id="btn-install-app" type="button" class="btn-sm" title="Add OmniFetch to Kali Applications Menu">Install App</button>
+
+      <div class="top-actions">
+        <button id="btn-open-folder" type="button" class="icon-btn" title="Open ~/Downloads/OmniFetch">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+          </svg>
+          <span id="save-path-label">Folder</span>
+        </button>
+        <button id="btn-install-app" type="button" class="icon-btn" title="Install into Kali Applications Menu">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/>
+          </svg>
+          <span>Install App</span>
+        </button>
       </div>
     </header>
-    <div id="install-toast" class="banner ok hidden"></div>
 
-    <div id="dep-warning" class="banner err hidden"></div>
+    <div id="install-toast" class="notice ok hidden"></div>
+    <div id="dep-warning" class="notice err hidden"></div>
 
-    <!-- URL INPUT -->
-    <form id="inspect-form" class="card">
-      <div class="row">
-        <input id="url-input" type="text" placeholder="Paste any YouTube, SoundCloud, Bandcamp, or video link..." autocomplete="off" />
-        <button id="btn-inspect" type="submit" class="primary">Check</button>
+    <!-- FLOATING URL PILL -->
+    <form id="inspect-form">
+      <div class="search-shell">
+        <span class="search-icon">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+          </svg>
+        </span>
+        <input id="url-input" class="search-input" type="text" placeholder="Paste any video or song link..." autocomplete="off" spellcheck="false" />
+        <button id="btn-clear" type="button" class="ghost-btn hidden" title="Clear">&times;</button>
+        <button id="btn-paste" type="button" class="ghost-btn" title="Paste link">Paste</button>
+        <button id="btn-inspect" type="submit" class="btn-primary">
+          <span id="btn-inspect-label">Fetch</span>
+        </button>
       </div>
-      <div id="inspect-error" class="banner err hidden"></div>
+      <div id="inspect-error" class="notice err hidden" style="margin-top:10px;"></div>
     </form>
 
-    <!-- MEDIA CONFIGURATOR -->
+    <!-- CLEAN EMPTY STATE -->
+    <div id="empty-hint" class="empty-hint">
+      <span>Native stream quality &bull; Auto cover art &amp; synced lyrics &bull; Saved directly to Kali</span>
+      <div class="site-pills">
+        <span class="site-pill">YouTube</span>
+        <span class="site-pill">SoundCloud</span>
+        <span class="site-pill">Bandcamp</span>
+        <span class="site-pill">Instagram</span>
+        <span class="site-pill">1,000+ sites</span>
+      </div>
+    </div>
+
+    <!-- MEDIA CONFIGURATOR CARD -->
     <section id="media-card" class="card hidden">
+      <div id="hero-glow" class="hero-glow"></div>
+
       <div class="media-head">
-        <img id="m-thumb" class="thumb" src="" alt="" />
-        <div class="meta">
-          <div id="m-title" class="title"></div>
-          <div class="sub">
+        <div id="thumb-wrap" class="thumb-wrap">
+          <img id="m-thumb" class="thumb" src="" alt="" />
+          <span id="m-duration" class="thumb-dur">00:00</span>
+        </div>
+        <div class="meta-col">
+          <div id="m-title" class="media-title"></div>
+          <div class="media-sub">
             <span id="m-uploader"></span>
-            <span>&bull;</span>
-            <span id="m-duration"></span>
-            <span id="m-source-badge" class="pill-tag"></span>
+            <span id="m-source-badge" class="badge"></span>
           </div>
         </div>
       </div>
 
+      <!-- AUDIO / VIDEO SWITCHER -->
       <div class="seg">
-        <button type="button" id="tab-audio" class="active">Audio</button>
-        <button type="button" id="tab-video">Video</button>
+        <button type="button" id="tab-audio" class="active">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
+          </svg>
+          <span>Audio</span>
+        </button>
+        <button type="button" id="tab-video">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m10 9 5 3-5 3z"/>
+          </svg>
+          <span>Video</span>
+        </button>
       </div>
 
-      <!-- AUDIO OPTIONS -->
+      <!-- AUDIO PANEL -->
       <div id="panel-audio" style="display:flex;flex-direction:column;gap:12px;">
-        <div class="label">Audio Format</div>
-        <div id="audio-grid" class="grid"></div>
-        <div id="audio-honesty" class="banner"></div>
+        <div class="section-label">
+          <span>Format</span>
+          <span id="audio-hint-right" style="text-transform:none;font-weight:500;">Native stream first</span>
+        </div>
+        <div id="audio-grid" class="opt-grid"></div>
+        <div id="audio-honesty" class="notice"></div>
       </div>
 
-      <!-- VIDEO OPTIONS -->
+      <!-- VIDEO PANEL -->
       <div id="panel-video" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
-        <div class="label">Available Resolutions on This Link</div>
-        <div id="video-grid" class="grid"></div>
-        <div class="label">Container</div>
-        <div id="container-grid" class="grid" style="grid-template-columns: repeat(3, 1fr);"></div>
+        <div class="section-label"><span>Resolution</span></div>
+        <div id="video-grid" class="opt-grid"></div>
+        <div class="section-label" style="margin-top:2px;"><span>Container</span></div>
+        <div id="container-grid" class="opt-grid cols-3"></div>
       </div>
 
-      <!-- METADATA, COVER ART & LYRICS -->
-      <details id="meta-box" class="meta-box">
-        <summary>
-          <span>Cover Art, Artist Tags &amp; Lyrics</span>
-          <span id="meta-summary-pill" class="pill-tag lossless">Auto-Embed ON</span>
-        </summary>
-        <div class="meta-fields">
+      <!-- COVER ART, TAGS & LYRICS -->
+      <div class="extras-panel">
+        <div class="extras-top">
+          <div class="toggle-pills">
+            <label class="pill-toggle on" id="pill-tags">
+              <input id="chk-tags" type="checkbox" checked />
+              <span class="t-dot"></span>
+              <span>Cover &amp; Tags</span>
+            </label>
+            <label class="pill-toggle on" id="pill-lyrics">
+              <input id="chk-lyrics" type="checkbox" checked />
+              <span class="t-dot"></span>
+              <span>Lyrics</span>
+            </label>
+            <label class="pill-toggle on" id="pill-lrc">
+              <input id="chk-lrc" type="checkbox" checked />
+              <span class="t-dot"></span>
+              <span>.lrc File</span>
+            </label>
+          </div>
+          <button id="btn-toggle-tags" type="button" class="edit-tags-btn">Edit tags</button>
+        </div>
+
+        <div id="meta-grid" class="meta-grid hidden">
           <div class="field">
-            <label for="tag-title">Track Title</label>
+            <label for="tag-title">Title</label>
             <input id="tag-title" type="text" placeholder="Song title" />
           </div>
           <div class="field">
             <label for="tag-artist">Artist</label>
-            <input id="tag-artist" type="text" placeholder="Artist name" />
+            <input id="tag-artist" type="text" placeholder="Artist" />
           </div>
           <div class="field">
-            <label for="tag-album">Album (optional)</label>
-            <input id="tag-album" type="text" placeholder="Album name" />
+            <label for="tag-album">Album</label>
+            <input id="tag-album" type="text" placeholder="Optional" />
           </div>
           <div class="field">
             <label for="tag-year">Year</label>
             <input id="tag-year" type="text" placeholder="2026" />
           </div>
-          <div class="checks">
-            <label><input id="chk-tags" type="checkbox" checked /> Embed Square Cover &amp; Tags</label>
-            <label><input id="chk-lyrics" type="checkbox" checked /> Fetch &amp; Embed Lyrics</label>
-            <label><input id="chk-lrc" type="checkbox" checked /> Also save .lrc file</label>
-          </div>
         </div>
-      </details>
+      </div>
 
-      <button id="btn-download" type="button" class="primary" style="width:100%;padding:13px;font-size:14px;">
-        Download Now
+      <!-- PRIMARY DOWNLOAD ACTION -->
+      <button id="btn-download" type="button" class="btn-primary btn-download">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v12m0 0l-5-5m5 5l5-5M5 20h14"/>
+        </svg>
+        <span id="btn-download-label">Download</span>
       </button>
     </section>
 
     <!-- DOWNLOADS LIST -->
     <section id="jobs-card" class="card hidden">
-      <div class="label">Downloads (Saved Automatically to ~/Downloads/OmniFetch)</div>
-      <div id="jobs-list" class="jobs"></div>
+      <div class="section-label">
+        <span>Downloads</span>
+        <span id="jobs-folder-sub" style="text-transform:none;font-family:ui-monospace,monospace;">~/Downloads/OmniFetch</span>
+      </div>
+      <div id="jobs-list" class="jobs-list"></div>
     </section>
+
   </div>
 
   <script>
@@ -1069,11 +1609,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
     };
 
     const AUDIO_OPTIONS = [
-      { id: 'original', title: 'Original', sub: 'Untouched stream' },
-      { id: 'mp3', title: 'MP3', sub: 'Best VBR/320k' },
-      { id: 'm4a', title: 'M4A', sub: 'AAC compatible' },
-      { id: 'flac', title: 'FLAC', sub: 'Lossless wrap' },
-      { id: 'wav', title: 'WAV', sub: 'Uncompressed' },
+      { id: 'original', title: 'Original', sub: 'Untouched' },
+      { id: 'mp3', title: 'MP3', sub: 'VBR 320k' },
+      { id: 'm4a', title: 'M4A', sub: 'AAC' },
+      { id: 'flac', title: 'FLAC', sub: 'Lossless' },
+      { id: 'wav', title: 'WAV', sub: 'PCM' },
     ];
 
     const CONTAINERS = ['mp4', 'mkv', 'webm'];
@@ -1082,14 +1622,26 @@ HTML_PAGE = r"""<!DOCTYPE html>
       try {
         const res = await fetch('/api/health');
         const data = await res.json();
-        document.getElementById('save-path').textContent = data.downloadDir;
+        const shortPath = data.downloadDir.replace(/^\/home\/[^/]+/, '~');
+        document.getElementById('jobs-folder-sub').textContent = shortPath;
+        document.getElementById('btn-open-folder').title = `Open ${data.downloadDir}`;
         if (!data.deps.yt_dlp || !data.deps.ffmpeg) {
           document.getElementById('status-dot').classList.add('warn');
           const warn = document.getElementById('dep-warning');
           warn.classList.remove('hidden');
-          warn.innerHTML = '<strong>Missing tools on Kali:</strong> Run <code>sudo apt update &amp;&amp; sudo apt install -y yt-dlp ffmpeg</code> in your terminal, then refresh.';
+          warn.innerHTML = '<span><strong>Missing tools:</strong> Run <code>sudo apt update &amp;&amp; sudo apt install -y yt-dlp ffmpeg</code> in terminal, then refresh.</span>';
         }
       } catch (e) {}
+    }
+
+    function setNotice(el, kind, text) {
+      el.className = `notice ${kind || ''}`.trim();
+      const icon = kind === 'ok'
+        ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>'
+        : kind === 'warn'
+        ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4m0 4h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>'
+        : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/></svg>';
+      el.innerHTML = `${icon}<span>${text}</span>`;
     }
 
     function renderAudioOptions() {
@@ -1119,22 +1671,25 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
       const banner = document.getElementById('audio-honesty');
       if (state.audioFormat === 'original') {
-        banner.className = 'banner ok';
-        banner.textContent = native.lossless
-          ? `True lossless source (${native.codec}). Downloading untouched original .${native.ext} file.`
-          : `Zero re-encoding. Downloads the exact ${native.codec} (${native.abr || '?'} kbps) .${native.ext} stream shown above—no format swap, no fake bloat.`;
+        setNotice(
+          banner,
+          'ok',
+          native.lossless
+            ? `True lossless source (${native.codec}). Downloading untouched .${native.ext}.`
+            : `Zero re-encoding — exact ${native.codec} (${native.abr || '?'}k) .${native.ext} stream, no file bloat.`
+        );
       } else if (state.audioFormat === 'm4a' && nativeM4a) {
-        banner.className = 'banner ok';
-        banner.textContent = `Native M4A stream (${nativeM4a.abr || '?'} kbps) found on this link—downloading directly with zero re-encoding.`;
+        setNotice(banner, 'ok', `Native M4A (${nativeM4a.abr || '?'}k) available — grabbing directly with zero re-encoding.`);
       } else if ((state.audioFormat === 'flac' || state.audioFormat === 'wav') && !native.lossless) {
-        banner.className = 'banner warn';
-        banner.textContent = `Heads up: This source is compressed (${native.codec} ${native.abr || '?'}k). Converting to ${state.audioFormat.toUpperCase()} makes the file much bigger without adding real audio quality. Pick "Original" unless you specifically need a ${state.audioFormat.toUpperCase()} file.`;
+        setNotice(
+          banner,
+          'warn',
+          `Source is lossy (${native.codec} ${native.abr || '?'}k). Converting to ${state.audioFormat.toUpperCase()} makes the file bigger without improving quality.`
+        );
       } else if (state.audioFormat === 'mp3') {
-        banner.className = 'banner';
-        banner.textContent = `FFmpeg converts to high-bitrate MP3 (~250–320k VBR). File will be ~2x larger than Original ${native.ext.toUpperCase()} (${native.abr || '?'}k) for maximum player compatibility.`;
+        setNotice(banner, '', `Converts to high-bitrate MP3 (~260–320k VBR) for older players (file will be ~2x larger than Original ${native.ext.toUpperCase()}).`);
       } else {
-        banner.className = 'banner';
-        banner.textContent = `Will transcode audio cleanly using FFmpeg to ${state.audioFormat.toUpperCase()}.`;
+        setNotice(banner, '', `Converts cleanly via FFmpeg to ${state.audioFormat.toUpperCase()}.`);
       }
     }
 
@@ -1142,7 +1697,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       const grid = document.getElementById('video-grid');
       const list = state.media.resolutions || [];
       if (list.length === 0) {
-        grid.innerHTML = '<div class="banner" style="grid-column:1/-1;">No video track found on this link (audio-only source).</div>';
+        grid.innerHTML = '<div class="notice" style="grid-column:1/-1;">Audio-only link — no video track available.</div>';
       } else {
         if (!state.videoHeight || !list.some(r => r.height === state.videoHeight)) {
           state.videoHeight = list[0].height;
@@ -1150,7 +1705,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         grid.innerHTML = list.map(r => `
           <button type="button" data-vh="${r.height}" class="opt ${state.videoHeight === r.height ? 'active' : ''}">
             <span class="opt-title">${r.label}</span>
-            <span class="opt-sub">${r.detail}${r.sizeText ? ' • ~' + r.sizeText : ''}</span>
+            <span class="opt-sub">${r.detail}${r.sizeText ? ' · ' + r.sizeText : ''}</span>
           </button>
         `).join('');
         grid.querySelectorAll('[data-vh]').forEach(btn => {
@@ -1179,19 +1734,20 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     function renderDownloadButton() {
       const btn = document.getElementById('btn-download');
+      const lbl = document.getElementById('btn-download-label');
       if (!state.media) return;
       if (state.mode === 'audio') {
-        const label = state.audioFormat === 'original'
+        const formatLbl = state.audioFormat === 'original'
           ? `Original ${state.media.nativeAudio.ext.toUpperCase()}`
           : state.audioFormat.toUpperCase();
-        btn.textContent = `Download Audio (${label})`;
+        lbl.textContent = `Download Audio · ${formatLbl}`;
         btn.disabled = false;
       } else {
         const hasVid = (state.media.resolutions || []).length > 0;
         btn.disabled = !hasVid;
-        btn.textContent = hasVid
-          ? `Download Video (${state.videoHeight}p ${state.videoContainer.toUpperCase()})`
-          : 'No Video Available';
+        lbl.textContent = hasVid
+          ? `Download Video · ${state.videoHeight}p ${state.videoContainer.toUpperCase()}`
+          : 'No Video Track';
       }
     }
 
@@ -1206,25 +1762,31 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     function renderMedia() {
       const m = state.media;
+      document.getElementById('empty-hint').classList.add('hidden');
       document.getElementById('media-card').classList.remove('hidden');
+
       const thumb = document.getElementById('m-thumb');
+      const thumbWrap = document.getElementById('thumb-wrap');
+      const glow = document.getElementById('hero-glow');
       if (m.thumbnail) {
         thumb.src = m.thumbnail;
-        thumb.classList.remove('hidden');
+        thumbWrap.classList.remove('hidden');
+        glow.style.backgroundImage = `url("${m.thumbnail.replace(/"/g, '\\"')}")`;
       } else {
-        thumb.classList.add('hidden');
+        thumbWrap.classList.add('hidden');
+        glow.style.backgroundImage = 'none';
       }
+
       document.getElementById('m-title').textContent = m.title;
       document.getElementById('m-uploader').textContent = m.uploader;
       document.getElementById('m-duration').textContent = m.duration;
 
       const badge = document.getElementById('m-source-badge');
       badge.textContent = m.nativeAudio.lossless
-        ? `True Lossless (${m.nativeAudio.codec})`
-        : `Source: ${m.nativeAudio.codec} ${m.nativeAudio.abr ? m.nativeAudio.abr + 'k' : ''}`;
-      badge.className = 'pill-tag' + (m.nativeAudio.lossless ? ' lossless' : '');
+        ? `LOSSLESS · ${m.nativeAudio.codec.toUpperCase()}`
+        : `${m.nativeAudio.codec} · ${m.nativeAudio.abr ? m.nativeAudio.abr + 'k' : 'native'}`;
+      badge.className = 'badge' + (m.nativeAudio.lossless ? ' lossless' : '');
 
-      // Pre-fill editable metadata fields
       const meta = m.meta || {};
       document.getElementById('tag-title').value = meta.title || m.title || '';
       document.getElementById('tag-artist').value = meta.artist || m.uploader || '';
@@ -1234,7 +1796,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       state.audioFormat = 'original';
       renderAudioOptions();
       renderVideoOptions();
-      setMode(m.resolutions && m.resolutions.length > 0 ? 'video' : 'audio');
+      setMode('audio');
     }
 
     function renderJobs() {
@@ -1249,14 +1811,20 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <div class="job">
           <div class="job-top">
             <span class="job-name">${j.filename || j.title}</span>
-            ${j.status === 'done'
-              ? `<a class="dl-link" href="/api/file/${j.id}" download>Save Copy</a>`
-              : `<span class="job-stage">${j.progress}%</span>`}
+            <div class="job-actions">
+              ${j.status === 'done'
+                ? `<button type="button" class="job-link" onclick="openFolder()">Open</button><a class="job-link" href="/api/file/${j.id}" download>Save</a>`
+                : `<span class="job-pct">${j.progress}%</span>`}
+            </div>
           </div>
           <div class="bar"><div class="bar-fill ${j.status === 'done' ? 'done' : j.status === 'error' ? 'err' : ''}" style="width:${j.progress}%"></div></div>
           <div class="job-stage">${j.stage}</div>
         </div>
       `).join('');
+    }
+
+    async function openFolder() {
+      try { await fetch('/api/open-folder', { method: 'POST' }); } catch (e) {}
     }
 
     async function pollJob(job) {
@@ -1275,58 +1843,92 @@ HTML_PAGE = r"""<!DOCTYPE html>
         } catch {
           clearInterval(timer);
         }
-      }, 750);
+      }, 700);
     }
+
+    // Pill toggles sync
+    function syncTogglePills() {
+      document.getElementById('pill-tags').classList.toggle('on', document.getElementById('chk-tags').checked);
+      document.getElementById('pill-lyrics').classList.toggle('on', document.getElementById('chk-lyrics').checked);
+      document.getElementById('pill-lrc').classList.toggle('on', document.getElementById('chk-lrc').checked);
+    }
+    ['chk-tags', 'chk-lyrics', 'chk-lrc'].forEach(id => {
+      document.getElementById(id).addEventListener('change', syncTogglePills);
+    });
+
+    document.getElementById('btn-toggle-tags').addEventListener('click', () => {
+      const grid = document.getElementById('meta-grid');
+      const hidden = grid.classList.toggle('hidden');
+      document.getElementById('btn-toggle-tags').textContent = hidden ? 'Edit tags' : 'Hide tags';
+    });
 
     document.getElementById('tab-audio').addEventListener('click', () => setMode('audio'));
     document.getElementById('tab-video').addEventListener('click', () => setMode('video'));
+    document.getElementById('btn-open-folder').addEventListener('click', openFolder);
 
-    function updateMetaPill() {
-      const on = document.getElementById('chk-tags').checked;
-      const lyr = document.getElementById('chk-lyrics').checked;
-      const pill = document.getElementById('meta-summary-pill');
-      if (!on) {
-        pill.textContent = 'OFF';
-        pill.className = 'pill-tag';
-      } else {
-        pill.textContent = lyr ? 'Cover + Tags + Lyrics' : 'Cover + Tags';
-        pill.className = 'pill-tag lossless';
-      }
+    // URL Input Paste & Clear UX
+    const urlInput = document.getElementById('url-input');
+    const clearBtn = document.getElementById('btn-clear');
+    const pasteBtn = document.getElementById('btn-paste');
+
+    function syncInputButtons() {
+      const hasText = urlInput.value.trim().length > 0;
+      clearBtn.classList.toggle('hidden', !hasText);
+      pasteBtn.classList.toggle('hidden', hasText);
     }
-    document.getElementById('chk-tags').addEventListener('change', updateMetaPill);
-    document.getElementById('chk-lyrics').addEventListener('change', updateMetaPill);
+    urlInput.addEventListener('input', syncInputButtons);
+
+    clearBtn.addEventListener('click', () => {
+      urlInput.value = '';
+      syncInputButtons();
+      urlInput.focus();
+    });
+
+    pasteBtn.addEventListener('click', async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text) {
+          urlInput.value = text.trim();
+          syncInputButtons();
+          document.getElementById('inspect-form').requestSubmit();
+        }
+      } catch {
+        urlInput.focus();
+      }
+    });
 
     document.getElementById('btn-install-app').addEventListener('click', async () => {
       const btn = document.getElementById('btn-install-app');
       const toast = document.getElementById('install-toast');
       btn.disabled = true;
-      btn.textContent = 'Installing...';
+      btn.querySelector('span').textContent = 'Installing...';
       try {
         const res = await fetch('/api/install-app', { method: 'POST' });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Install failed');
-        toast.textContent = `Installed as a Kali Desktop App! Open "OmniFetch" from your Applications Menu anytime (saved to ${data.binPath}).`;
+        setNotice(toast, 'ok', `Installed! Open "OmniFetch" from your Kali Applications Menu anytime.`);
         toast.classList.remove('hidden');
-        btn.textContent = 'Installed ✓';
+        btn.classList.add('ok');
+        btn.querySelector('span').textContent = 'Installed';
       } catch (err) {
-        toast.className = 'banner err';
-        toast.textContent = err.message;
+        setNotice(toast, 'err', err.message);
         toast.classList.remove('hidden');
         btn.disabled = false;
-        btn.textContent = 'Install App';
+        btn.querySelector('span').textContent = 'Install App';
       }
     });
 
     document.getElementById('inspect-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const url = document.getElementById('url-input').value.trim();
+      const url = urlInput.value.trim();
       const errBox = document.getElementById('inspect-error');
       const btn = document.getElementById('btn-inspect');
+      const lbl = document.getElementById('btn-inspect-label');
       errBox.classList.add('hidden');
       if (!url) return;
 
       btn.disabled = true;
-      btn.textContent = 'Checking...';
+      lbl.innerHTML = '<span class="spin"></span>';
       try {
         const res = await fetch('/api/inspect', {
           method: 'POST',
@@ -1338,11 +1940,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
         state.media = data;
         renderMedia();
       } catch (err) {
-        errBox.textContent = err.message;
+        setNotice(errBox, 'err', err.message);
         errBox.classList.remove('hidden');
       } finally {
         btn.disabled = false;
-        btn.textContent = 'Check';
+        lbl.textContent = 'Fetch';
       }
     });
 
@@ -1388,7 +1990,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         pollJob(job);
       } catch (err) {
         const errBox = document.getElementById('inspect-error');
-        errBox.textContent = err.message;
+        setNotice(errBox, 'err', err.message);
         errBox.classList.remove('hidden');
       }
     });
@@ -1539,6 +2141,20 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
             try:
                 res = install_kali_desktop_app()
                 self.send_json(200, res)
+            except Exception as exc:
+                self.send_json(500, {"error": str(exc)})
+            return
+
+        if path == "/api/open-folder":
+            try:
+                if shutil.which("xdg-open"):
+                    subprocess.Popen(
+                        ["xdg-open", str(DOWNLOAD_DIR)],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
+                self.send_json(200, {"ok": True})
             except Exception as exc:
                 self.send_json(500, {"error": str(exc)})
             return
