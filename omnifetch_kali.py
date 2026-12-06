@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 import argparse
 import base64
 import json
@@ -362,7 +363,7 @@ def install_kali_desktop_app() -> dict:
         "Type=Application\n"
         "Name=OmniFetch\n"
         "Comment=Universal Media Downloader with Cover Art & Lyrics\n"
-        f"Exec={dest_bin}\n"
+        f"Exec=python3 {dest_bin}\n"
         f"Icon={icon_path}\n"
         "Terminal=false\n"
         "Categories=AudioVideo;Audio;Video;Network;\n"
@@ -400,15 +401,15 @@ def open_app_window(url: str):
                 return
             except Exception:
                 pass
-    webbrowser.open(url)
-
-
-def get_lan_ip() -> str:
-    """Detect local Wi-Fi/LAN IP address so the user can open OmniFetch on their phone."""
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
+    if shutil.which("xdg-open"):
+        subprocess.Popen(
+            ["xdg-open", url],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    else:
+        webbrowser.open(url)
         s.close()
         return ip
     except Exception:
@@ -767,6 +768,33 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <title>OmniFetch</title>
   <style>
+    :root {
+      --bg: #0a0a0c;
+      --card: #121216;
+      --card-2: #191920;
+      --border: #252530;
+      --text: #f4f4f6;
+      --muted: #8b8b9e;
+      --accent: #ffffff;
+      --accent-text: #0a0a0c;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #fb7185;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 24px 16px 48px;
+      line-height: 1.45;
+    }
+    .wrap { max-width: 680px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; letter-spacing: -0.02em; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); }
+    .dot.warn { background: var(--amber); }
     .save-path { font-size: 12px; color: var(--muted); font-family: ui-monospace, monospace; background: var(--card); border: 1px solid var(--border); padding: 6px 10px; border-radius: 10px; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .hdr-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
     .btn-sm { padding: 6px 10px; font-size: 11.5px; border-radius: 10px; }
