@@ -353,7 +353,10 @@ def install_kali_desktop_app() -> dict:
     desktop_path = apps_dir / "omnifetch.desktop"
 
     if src_script != dest_bin:
-        shutil.copy2(src_script, dest_bin)
+        raw_code = src_script.read_text(encoding="utf-8-sig").replace("\r\n", "\n").lstrip("\n")
+        if not raw_code.startswith("#!"):
+            raw_code = "#!/usr/bin/env python3\n" + raw_code
+        dest_bin.write_text(raw_code, encoding="utf-8")
     dest_bin.chmod(0o755)
     icon_path.write_text(APP_ICON_SVG, encoding="utf-8")
 
