@@ -3,6 +3,7 @@ import argparse
 import base64
 import json
 import os
+import platform
 import re
 import shutil
 import socket
@@ -17,7 +18,6 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-# Optional mutagen imports (pre-installed on Kali via python3-mutagen)
 try:
     from mutagen.flac import FLAC, Picture
     from mutagen.id3 import APIC, ID3, TALB, TDRC, TIT2, TPE1, USLT
@@ -30,25 +30,30 @@ except Exception:
     HAS_MUTAGEN = False
 
 # =============================================================================
-# CONFIGURATION & STATE
+# CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "2.3"
-HOST = "127.0.0.1"
+APP_VERSION = "3.0"
+SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
+IS_WINDOWS = SYSTEM_OS == "Windows"
+IS_MAC = SYSTEM_OS == "Darwin"
+IS_LINUX = SYSTEM_OS == "Linux"
+
+HOST = os.environ.get("HOST", "127.0.0.1")
 DEFAULT_PORT = int(os.environ.get("PORT", "8080"))
-DOWNLOAD_DIR = Path.home() / "Downloads" / "OmniFetch"
+DOWNLOAD_DIR = Path(os.environ.get("OMNIFETCH_DIR", str(Path.home() / "Downloads" / "OmniFetch")))
 TMP_ROOT = DOWNLOAD_DIR / ".tmp"
 DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
 TMP_ROOT.mkdir(parents=True, exist_ok=True)
 
-# In-memory job store protected by a lock for thread-safe status polling
 TASKS = {}
 TASKS_LOCK = threading.Lock()
 
 
-def check_dependencies():
-    """Verify yt-dlp, ffmpeg, and mutagen are available."""
+def check_dependencies() -> dict:
+    """Verify yt-dlp, ffmpeg, and mutagen across Windows, macOS, and Linux."""
     return {
+        "os": SYSTEM_OS,
         "yt_dlp": shutil.which("yt-dlp") is not None,
         "ffmpeg": shutil.which("ffmpeg") is not None,
         "mutagen": HAS_MUTAGEN,
@@ -56,18 +61,13 @@ def check_dependencies():
 
 
 def parse_clean_metadata(info: dict) -> dict:
-    """
-    Extract clean Title, Artist, Album, and Year from yt-dlp metadata.
-    Splits common 'Artist - Song Title (Official Video)' patterns when needed.
-    """
+    """Extract clean Title, Artist, Album, and Year from yt-dlp metadata."""
     raw_title = (info.get("track") or info.get("title") or "Untitled").strip()
     artist = (info.get("artist") or info.get("creator") or info.get("uploader") or "").strip()
     album = (info.get("album") or "").strip()
 
-    # Clean YouTube "- Topic" suffix from auto-generated music channels
     artist = re.sub(r"\s*-\s*Topic$", "", artist, flags=re.IGNORECASE).strip()
 
-    # If YouTube didn't supply a dedicated track tag, try splitting "Artist - Track"
     title = raw_title
     if not info.get("track") and " - " in raw_title:
         parts = raw_title.split(" - ", 1)
@@ -75,7 +75,6 @@ def parse_clean_metadata(info: dict) -> dict:
             artist = parts[0].strip()
             title = parts[1].strip()
 
-    # Strip noisy tags like "(Official Music Video)" or "[Lyrics]" for cleaner tagging/lyrics lookup
     title = re.sub(
         r"\s*[\(\[]\s*(official\s*(music\s*)?video|official\s*audio|lyric\s*video|lyrics|hd|4k|visualizer)\s*[\)\]]",
         "",
@@ -98,16 +97,12 @@ def parse_clean_metadata(info: dict) -> dict:
 
 
 def fetch_lyrics(title: str, artist: str, duration_sec: int = 0) -> tuple[str, str]:
-    """
-    Fetch real plain & synced (.lrc) lyrics from the free open LRCLIB API.
-    Returns (plain_lyrics, synced_lyrics). Never raises on network/not-found errors.
-    """
+    """Fetch real plain & synced (.lrc) lyrics from the open LRCLIB API."""
     if not title:
         return "", ""
 
-    headers = {"User-Agent": "OmniFetch/1.0 (Local Linux Media Tool)"}
+    headers = {"User-Agent": f"OmniFetch/{APP_VERSION} (Cross-Platform Media Tool)"}
 
-    # 1. Exact match attempt
     try:
         params = {"track_name": title}
         if artist and artist != "Unknown Artist":
@@ -125,7 +120,6 @@ def fetch_lyrics(title: str, artist: str, duration_sec: int = 0) -> tuple[str, s
     except Exception:
         pass
 
-    # 2. Fuzzy search fallback
     try:
         q = f"{artist} {title}".strip() if artist and artist != "Unknown Artist" else title
         url = "https://lrclib.net/api/search?" + urllib.parse.urlencode({"q": q})
@@ -133,7 +127,6 @@ def fetch_lyrics(title: str, artist: str, duration_sec: int = 0) -> tuple[str, s
         with urllib.request.urlopen(req, timeout=8) as resp:
             items = json.loads(resp.read().decode("utf-8"))
             if isinstance(items, list) and items:
-                # Prefer item with closest duration & synced lyrics
                 best = items[0]
                 if duration_sec > 0:
                     items_sorted = sorted(
@@ -155,10 +148,7 @@ def fetch_lyrics(title: str, artist: str, duration_sec: int = 0) -> tuple[str, s
 
 
 def fetch_square_cover_art(thumb_url: str, work_dir: Path) -> bytes | None:
-    """
-    Download thumbnail and center-crop it into a clean 600x600 square JPEG
-    using FFmpeg so music players show proper album art without black bars.
-    """
+    """Download thumbnail and center-crop into a 600x600 square JPEG using FFmpeg."""
     if not thumb_url:
         return None
     raw_img = work_dir / "cover_raw.img"
@@ -193,10 +183,7 @@ def tag_audio_file(
     synced_lyrics: str,
     save_lrc: bool = True,
 ) -> dict:
-    """
-    Embed Title, Artist, Album, Year, Square Cover Art, and Lyrics directly into
-    MP3, M4A, FLAC, Opus, or OGG files using mutagen. Optionally saves a .lrc file.
-    """
+    """Embed Title, Artist, Album, Year, Square Cover Art, and Lyrics into audio files."""
     result = {"tagged": False, "hasCover": False, "hasLyrics": False, "lrcSaved": False}
     ext = filepath.suffix.lower()
     title = (meta.get("title") or "").strip()
@@ -205,11 +192,9 @@ def tag_audio_file(
     year = (meta.get("year") or "").strip()
     lyrics_to_embed = synced_lyrics or plain_lyrics
 
-    # Save sidecar .lrc file for synced karaoke lyrics in Linux/Android players
     if save_lrc and synced_lyrics:
         try:
-            lrc_path = filepath.with_suffix(".lrc")
-            lrc_path.write_text(synced_lyrics, encoding="utf-8")
+            filepath.with_suffix(".lrc").write_text(synced_lyrics, encoding="utf-8")
             result["lrcSaved"] = True
         except Exception:
             pass
@@ -323,7 +308,7 @@ def tag_audio_file(
 
 
 # =============================================================================
-# DESKTOP APP INSTALLER & STANDALONE WINDOW LAUNCHER (KALI / LINUX)
+# CROSS-PLATFORM DESKTOP INSTALLER & WINDOW LAUNCHER
 # =============================================================================
 
 APP_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
@@ -333,18 +318,58 @@ APP_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
 </svg>"""
 
 
-def install_kali_desktop_app() -> dict:
+def install_desktop_app() -> dict:
     """
-    Installs OmniFetch as a real standalone Linux desktop application:
-    - Copies this script to ~/.local/bin/omnifetch (executable)
-    - Writes an SVG app icon to ~/.local/share/icons/omnifetch.svg
-    - Writes ~/.local/share/applications/omnifetch.desktop so it appears in Kali's App Menu
+    Install OmniFetch into the OS Application Menu / Desktop on Linux, macOS, or Windows.
     """
-    src_script = Path(__file__).resolve()
+    is_frozen = getattr(sys, "frozen", False)
+    src_path = Path(sys.executable if is_frozen else __file__).resolve()
+
+    if IS_WINDOWS:
+        app_dir = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "OmniFetch"
+        app_dir.mkdir(parents=True, exist_ok=True)
+        dest_exe = app_dir / ("OmniFetch.exe" if is_frozen else "omnifetch.py")
+        if src_path != dest_exe:
+            shutil.copy2(str(src_path), str(dest_exe))
+        target_cmd = f'"{dest_exe}"' if is_frozen else f'pythonw "{dest_exe}"'
+        desktop_lnk = Path.home() / "Desktop" / "OmniFetch.lnk"
+        ps = (
+            f'$s=(New-Object -COM WScript.Shell).CreateShortcut("{desktop_lnk}");'
+            f'$s.TargetPath="cmd.exe";$s.Arguments="/c start /min {target_cmd}";$s.Save()'
+        )
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True)
+        return {"ok": True, "message": "Pinned OmniFetch shortcut to your Windows Desktop!"}
+
+    if IS_MAC:
+        app_bundle = Path.home() / "Applications" / "OmniFetch.app"
+        macos_dir = app_bundle / "Contents" / "MacOS"
+        macos_dir.mkdir(parents=True, exist_ok=True)
+        dest_bin = macos_dir / "OmniFetch"
+        if is_frozen:
+            if src_path != dest_bin:
+                shutil.copy2(str(src_path), str(dest_bin))
+        else:
+            dest_py = macos_dir / "omnifetch.py"
+            shutil.copy2(str(src_path), str(dest_py))
+            dest_bin.write_text(f'#!/bin/bash\nexec /usr/bin/env python3 "{dest_py}"\n', encoding="utf-8")
+        dest_bin.chmod(0o755)
+        plist = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+            '<plist version="1.0"><dict>'
+            '<key>CFBundleName</key><string>OmniFetch</string>'
+            '<key>CFBundleExecutable</key><string>OmniFetch</string>'
+            '<key>CFBundleIdentifier</key><string>com.omnifetch.app</string>'
+            f'<key>CFBundleVersion</key><string>{APP_VERSION}</string>'
+            '</dict></plist>'
+        )
+        (app_bundle / "Contents" / "Info.plist").write_text(plist, encoding="utf-8")
+        return {"ok": True, "message": "Installed OmniFetch.app into ~/Applications!"}
+
+    # Linux (Kali / Debian / Ubuntu / Arch / Fedora)
     local_bin = Path.home() / ".local" / "bin"
     apps_dir = Path.home() / ".local" / "share" / "applications"
     icons_dir = Path.home() / ".local" / "share" / "icons"
-
     local_bin.mkdir(parents=True, exist_ok=True)
     apps_dir.mkdir(parents=True, exist_ok=True)
     icons_dir.mkdir(parents=True, exist_ok=True)
@@ -353,21 +378,25 @@ def install_kali_desktop_app() -> dict:
     icon_path = icons_dir / "omnifetch.svg"
     desktop_path = apps_dir / "omnifetch.desktop"
 
-    if src_script != dest_bin:
-        raw_code = src_script.read_text(encoding="utf-8-sig").replace("\r\n", "\n").lstrip("\n")
-        if not raw_code.startswith("#!"):
-            raw_code = "#!/usr/bin/env python3\n" + raw_code
-        dest_bin.write_text(raw_code, encoding="utf-8")
+    if src_path != dest_bin:
+        if is_frozen:
+            shutil.copy2(str(src_path), str(dest_bin))
+        else:
+            raw_code = src_path.read_text(encoding="utf-8-sig").replace("\r\n", "\n").lstrip("\n")
+            if not raw_code.startswith("#!"):
+                raw_code = "#!/usr/bin/env python3\n" + raw_code
+            dest_bin.write_text(raw_code, encoding="utf-8")
     dest_bin.chmod(0o755)
     icon_path.write_text(APP_ICON_SVG, encoding="utf-8")
 
+    exec_line = f"{dest_bin}" if is_frozen else f"python3 {dest_bin}"
     desktop_entry = (
         "[Desktop Entry]\n"
         "Version=1.0\n"
         "Type=Application\n"
         "Name=OmniFetch\n"
         "Comment=Universal Media Downloader with Cover Art & Lyrics\n"
-        f"Exec=python3 {dest_bin}\n"
+        f"Exec={exec_line}\n"
         f"Icon={icon_path}\n"
         "Terminal=false\n"
         "Categories=AudioVideo;Audio;Video;Network;\n"
@@ -376,7 +405,6 @@ def install_kali_desktop_app() -> dict:
     desktop_path.write_text(desktop_entry, encoding="utf-8")
     desktop_path.chmod(0o755)
 
-    # Refresh desktop database if available
     if shutil.which("update-desktop-database"):
         subprocess.run(["update-desktop-database", str(apps_dir)], capture_output=True)
 
@@ -384,14 +412,34 @@ def install_kali_desktop_app() -> dict:
         "ok": True,
         "binPath": str(dest_bin),
         "desktopPath": str(desktop_path),
+        "message": 'Installed! Open "OmniFetch" from your Applications Menu anytime.',
     }
 
 
 def open_app_window(url: str):
-    """
-    Launch OmniFetch as a clean standalone desktop app window (no address bar or tabs)
-    using Chromium/Chrome/Brave --app mode, falling back to default browser.
-    """
+    """Open OmniFetch in a standalone app window on Windows, macOS, or Linux."""
+    if IS_WINDOWS:
+        for exe in (
+            shutil.which("msedge"),
+            shutil.which("chrome"),
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        ):
+            if exe and os.path.exists(exe):
+                subprocess.Popen([exe, f"--app={url}", "--window-size=740,860"])
+                return
+        webbrowser.open(url)
+        return
+
+    if IS_MAC:
+        for app_name in ("Google Chrome", "Microsoft Edge", "Brave Browser"):
+            app_path = f"/Applications/{app_name}.app"
+            if os.path.exists(app_path):
+                subprocess.Popen(["open", "-na", app_name, "--args", f"--app={url}", "--window-size=740,860"])
+                return
+        webbrowser.open(url)
+        return
+
     for browser in ("chromium", "chromium-browser", "google-chrome", "brave-browser", "microsoft-edge"):
         exe = shutil.which(browser)
         if exe:
@@ -406,18 +454,13 @@ def open_app_window(url: str):
             except Exception:
                 pass
     if shutil.which("xdg-open"):
-        subprocess.Popen(
-            ["xdg-open", url],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+        subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     else:
         webbrowser.open(url)
 
 
 def get_lan_ip() -> str:
-    """Return this machine's local Wi-Fi IP address for --lan mode."""
+    """Return this machine's local Wi-Fi IP address for phone connections."""
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.connect(("8.8.8.8", 80))
@@ -428,8 +471,7 @@ def get_lan_ip() -> str:
         return "127.0.0.1"
 
 
-def format_bytes(num_bytes):
-    """Format byte count into human-readable MB/GB string."""
+def format_bytes(num_bytes) -> str:
     if not num_bytes or num_bytes <= 0:
         return ""
     mb = num_bytes / (1024 * 1024)
@@ -440,8 +482,7 @@ def format_bytes(num_bytes):
     return f"{mb:.1f} MB"
 
 
-def format_duration(seconds):
-    """Format duration in seconds into MM:SS or H:MM:SS."""
+def format_duration(seconds) -> str:
     if not seconds:
         return "00:00"
     sec = int(seconds)
@@ -451,7 +492,6 @@ def format_duration(seconds):
 
 
 def safe_move_to_downloads(src_path: Path) -> Path:
-    """Move completed download from temp staging directory into ~/Downloads/OmniFetch."""
     dest = DOWNLOAD_DIR / src_path.name
     if dest.exists():
         stem, suffix = src_path.stem, src_path.suffix
@@ -464,10 +504,7 @@ def safe_move_to_downloads(src_path: Path) -> Path:
 
 
 def make_content_disposition(disposition: str, filename: str) -> str:
-    """
-    Build an RFC 5987 Content-Disposition header safe for Unicode filenames
-    (fixes Python http.server latin-1 UnicodeEncodeError on characters like '：' or 'ç').
-    """
+    """RFC 5987 UTF-8 safe Content-Disposition header for any language/symbols."""
     clean_name = filename.replace("\r", "").replace("\n", "")
     ascii_fallback = (
         clean_name.encode("ascii", "ignore")
@@ -484,15 +521,24 @@ def make_content_disposition(disposition: str, filename: str) -> str:
 
 
 def open_in_file_manager(target_path: Path | None = None) -> str:
-    """
-    Open ~/Downloads/OmniFetch directly in the user's Linux file manager
-    (preferring Dolphin/Thunar/Nautilus over flaky xdg-open defaults),
-    selecting the exact downloaded file when supported.
-    """
+    """Open ~/Downloads/OmniFetch across Windows Explorer, macOS Finder, and Linux file managers."""
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
     is_file = target_path is not None and target_path.is_file()
     folder_path = target_path.parent if is_file else DOWNLOAD_DIR
-    env = os.environ.copy()
+
+    if IS_WINDOWS:
+        if is_file:
+            subprocess.Popen(["explorer", "/select,", str(target_path)])
+        else:
+            os.startfile(str(folder_path))
+        return "explorer"
+
+    if IS_MAC:
+        if is_file:
+            subprocess.Popen(["open", "-R", str(target_path)])
+        else:
+            subprocess.Popen(["open", str(folder_path)])
+        return "finder"
 
     candidates = []
     if is_file:
@@ -515,13 +561,7 @@ def open_in_file_manager(target_path: Path | None = None) -> str:
     last_err = None
     for name, cmd in candidates:
         try:
-            subprocess.Popen(
-                cmd,
-                env=env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             return name
         except Exception as exc:
             last_err = exc
@@ -530,25 +570,15 @@ def open_in_file_manager(target_path: Path | None = None) -> str:
 
 
 # =============================================================================
-# YT-DLP REAL STREAM INSPECTOR & DOWNLOAD WORKER
+# YT-DLP STREAM INSPECTOR & DOWNLOAD WORKER
 # =============================================================================
 
 def inspect_url(url: str) -> dict:
-    """
-    Runs yt-dlp --dump-single-json to fetch REAL metadata and formats
-    actually hosted on the given URL (no guessed resolutions or fake specs).
-    """
     deps = check_dependencies()
     if not deps["yt_dlp"]:
-        raise RuntimeError("yt-dlp is not installed. Run: sudo apt install -y yt-dlp ffmpeg")
+        raise RuntimeError("yt-dlp is not installed on this server/machine.")
 
-    cmd = [
-        "yt-dlp",
-        "--dump-single-json",
-        "--no-playlist",
-        "--no-warnings",
-        url,
-    ]
+    cmd = ["yt-dlp", "--dump-single-json", "--no-playlist", "--no-warnings", url]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
     if proc.returncode != 0:
         err_msg = (proc.stderr or proc.stdout or "Could not read link").strip().splitlines()
@@ -557,7 +587,6 @@ def inspect_url(url: str) -> dict:
     info = json.loads(proc.stdout)
     formats = info.get("formats") or []
 
-    # Collect unique real video heights available on this source
     video_by_height = {}
     best_audio = None
     native_m4a = None
@@ -571,7 +600,6 @@ def inspect_url(url: str) -> dict:
         size = f.get("filesize") or f.get("filesize_approx") or 0
         fmt_id = str(f.get("format_id") or "")
 
-        # Track highest-quality native audio stream (storing exact format_id)
         if vcodec == "none" and acodec != "none":
             is_lossless = acodec.lower() in ("flac", "alac", "pcm", "wav", "pcm_s16le", "pcm_s24le") or ext in ("flac", "wav", "aiff")
             candidate = {
@@ -585,11 +613,9 @@ def inspect_url(url: str) -> dict:
             if best_audio is None or (is_lossless and not best_audio["lossless"]) or (is_lossless == best_audio["lossless"] and candidate["abr"] > best_audio["abr"]):
                 best_audio = candidate
 
-            # Also track best native M4A audio-only stream for zero-reencode M4A downloads
             if ext == "m4a" and (native_m4a is None or candidate["abr"] > native_m4a["abr"]):
                 native_m4a = candidate
 
-        # Track best stream per video resolution height
         if vcodec != "none" and height and height >= 144:
             fps = f.get("fps") or 30
             existing = video_by_height.get(height)
@@ -602,7 +628,6 @@ def inspect_url(url: str) -> dict:
                     "size": size,
                 }
 
-    # Fallback if source only provides muxed streams (e.g., direct MP4/MP3 links)
     if best_audio is None:
         ext = (info.get("ext") or "m4a").lower()
         acodec = (info.get("acodec") or ext).lower()
@@ -666,16 +691,11 @@ def update_task(task_id: str, **kwargs):
 
 
 def run_download_worker(task_id: str, payload: dict):
-    """
-    Executes yt-dlp in a background thread inside an isolated temp folder,
-    streams live progress percentages, embeds square cover art + tags + lyrics,
-    and moves the finished file to ~/Downloads/OmniFetch.
-    """
     job_tmp_dir = TMP_ROOT / task_id
     job_tmp_dir.mkdir(parents=True, exist_ok=True)
 
     url = payload.get("url", "").strip()
-    mode = payload.get("mode", "audio")  # "video" | "audio"
+    mode = payload.get("mode", "audio")
     height = payload.get("height")
     container = (payload.get("container") or "mp4").lower()
     audio_format = (payload.get("audioFormat") or "original").lower()
@@ -705,13 +725,11 @@ def run_download_worker(task_id: str, payload: dict):
     else:
         safe_id_re = re.compile(r"^[A-Za-z0-9._+-]+$")
         if audio_format == "original":
-            # Download the exact stream ID shown in the UI (guarantees matching extension)
             if audio_format_id and safe_id_re.match(audio_format_id):
                 cmd += ["-f", audio_format_id]
             else:
                 cmd += ["-f", "bestaudio/best"]
         elif audio_format == "m4a" and native_m4a_id and safe_id_re.match(native_m4a_id):
-            # Source already hosts native M4A audio—grab it directly with zero re-encoding
             cmd += ["-f", native_m4a_id]
         else:
             cmd += ["-f", "bestaudio/best", "-x", "--audio-format", audio_format]
@@ -720,7 +738,6 @@ def run_download_worker(task_id: str, payload: dict):
             cmd += ["--add-metadata"]
 
     cmd.append(url)
-
     update_task(task_id, status="running", progress=5, stage="Starting yt-dlp...")
 
     progress_re = re.compile(r"\[download\]\s+(\d+(?:\.\d+)?)%")
@@ -728,14 +745,7 @@ def run_download_worker(task_id: str, payload: dict):
     eta_re = re.compile(r"ETA\s+([0-9:]+)")
 
     try:
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-        )
-
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
         last_lines = []
         for raw_line in proc.stdout:
             line = raw_line.strip()
@@ -764,7 +774,6 @@ def run_download_worker(task_id: str, payload: dict):
             err = last_lines[-1] if last_lines else f"yt-dlp exited with code {ret}"
             raise RuntimeError(err)
 
-        # Find the resulting media file inside the isolated temp directory
         produced = [
             p for p in job_tmp_dir.iterdir()
             if p.is_file() and not p.name.endswith((".part", ".ytdl", ".temp"))
@@ -772,11 +781,9 @@ def run_download_worker(task_id: str, payload: dict):
         if not produced:
             raise RuntimeError("Download finished but no output file was found.")
 
-        # Pick the largest produced file (in case thumbnail/info file exists)
         produced.sort(key=lambda p: p.stat().st_size, reverse=True)
         staged_file = produced[0]
 
-        # Embed rich tags, square cover art, and real lyrics for audio files
         extras_badges = []
         if mode == "audio" and embed_tags:
             update_task(task_id, progress=96, stage="Fetching cover art & lyrics...")
@@ -804,7 +811,6 @@ def run_download_worker(task_id: str, payload: dict):
                 extras_badges.append("Synced Lyrics" if synced_lyr else "Lyrics")
 
         final_path = safe_move_to_downloads(staged_file)
-        # Also move generated .lrc sidecar file right next to the final audio file
         staged_lrc = staged_file.with_suffix(".lrc")
         if staged_lrc.is_file():
             try:
@@ -828,20 +834,37 @@ def run_download_worker(task_id: str, payload: dict):
     except Exception as exc:
         update_task(task_id, status="error", progress=0, stage=str(exc))
     finally:
-        # Clean up temporary staging folder
         shutil.rmtree(job_tmp_dir, ignore_errors=True)
 
 
 # =============================================================================
-# MINIMALIST BUILT-IN WEB INTERFACE (WORKS 100% OFFLINE)
+# SERVICE WORKER & UNIVERSAL PWA + DESKTOP UI (ANDROID / IOS / MAC / WIN / LINUX)
 # =============================================================================
+
+SW_JS = r"""
+const CACHE_NAME = 'omnifetch-v3';
+self.addEventListener('install', (e) => {
+  self.skipWaiting();
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(clients.claim());
+});
+self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET') return;
+  e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
+});
+"""
 
 HTML_PAGE = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0b0b0f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="OmniFetch" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <title>OmniFetch</title>
@@ -867,7 +890,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       --shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.85);
     }
 
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
     html, body {
       min-height: 100vh;
@@ -882,7 +905,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       background-image:
         radial-gradient(ellipse 80% 40% at 50% -10%, rgba(16, 185, 129, 0.15), transparent 70%),
         radial-gradient(ellipse 45% 30% at 90% 10%, rgba(99, 102, 241, 0.08), transparent 65%);
-      padding: 24px 18px 56px;
+      padding: calc(18px + env(safe-area-inset-top)) 16px calc(52px + env(safe-area-inset-bottom));
     }
 
     .app {
@@ -890,22 +913,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
       margin: 0 auto;
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 15px;
     }
 
-    /* ---------- Top App Bar ---------- */
     .topbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      padding: 2px 2px 6px;
-    }
-    .brand {
-      display: flex;
-      align-items: center;
       gap: 10px;
+      padding: 2px 2px 4px;
     }
+    .brand { display: flex; align-items: center; gap: 9px; }
     .logo-box {
       width: 34px;
       height: 34px;
@@ -917,11 +935,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       color: var(--accent-2);
       box-shadow: 0 4px 18px -6px rgba(16, 185, 129, 0.55);
     }
-    .brand-title {
-      font-size: 17px;
-      font-weight: 750;
-      letter-spacing: -0.03em;
-    }
+    .brand-title { font-size: 17px; font-weight: 750; letter-spacing: -0.03em; }
     .ver-pill {
       font-size: 10px;
       font-weight: 700;
@@ -933,17 +947,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
       border-radius: 999px;
     }
 
-    .top-actions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
+    .top-actions { display: flex; align-items: center; gap: 7px; }
     .chip-btn {
       display: inline-flex;
       align-items: center;
       gap: 6px;
       height: 34px;
-      padding: 0 12px;
+      padding: 0 11px;
       border-radius: 10px;
       border: 1px solid var(--border);
       background: var(--card);
@@ -953,19 +963,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
       cursor: pointer;
       transition: all 0.15s ease;
     }
-    .chip-btn:hover {
-      background: var(--card-2);
-      border-color: var(--border-hi);
-      color: var(--text);
-    }
-    .chip-btn.ok {
-      color: var(--accent-2);
-      border-color: var(--accent-border);
-      background: var(--accent-soft);
-    }
+    .chip-btn:hover { background: var(--card-2); border-color: var(--border-hi); color: var(--text); }
+    .chip-btn.ok { color: var(--accent-2); border-color: var(--accent-border); background: var(--accent-soft); }
     .chip-btn:disabled { opacity: 0.55; cursor: default; }
 
-    /* ---------- Search Bar ---------- */
     .search-bar {
       display: flex;
       align-items: center;
@@ -996,7 +997,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     .ghost-btn {
       height: 36px;
-      padding: 0 11px;
+      padding: 0 10px;
       border-radius: 10px;
       border: none;
       background: transparent;
@@ -1004,7 +1005,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
-      transition: background 0.15s, color 0.15s;
     }
     .ghost-btn:hover { background: rgba(255, 255, 255, 0.07); color: var(--text); }
 
@@ -1022,50 +1022,29 @@ HTML_PAGE = r"""<!DOCTYPE html>
       font-size: 13px;
       font-weight: 700;
       cursor: pointer;
-      transition: transform 0.12s ease, filter 0.15s ease, box-shadow 0.15s ease;
+      transition: transform 0.12s ease, filter 0.15s ease;
       white-space: nowrap;
     }
-    .btn-primary:hover { filter: brightness(1.08); box-shadow: 0 8px 24px -8px rgba(16, 185, 129, 0.7); }
+    .btn-primary:hover { filter: brightness(1.08); }
     .btn-primary:active { transform: scale(0.985); }
-    .btn-primary:disabled { opacity: 0.45; cursor: not-allowed; filter: none; box-shadow: none; }
+    .btn-primary:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
 
-    .btn-download {
-      width: 100%;
-      height: 48px;
-      border-radius: 13px;
-      font-size: 14.5px;
-      font-weight: 750;
-    }
+    .btn-download { width: 100%; height: 48px; border-radius: 13px; font-size: 14.5px; font-weight: 750; }
 
-    /* ---------- Empty Welcome ---------- */
     .welcome {
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 20px;
-      padding: 36px 24px;
+      padding: 34px 22px;
       text-align: center;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 12px;
+      gap: 11px;
     }
-    .welcome h2 {
-      font-size: 17px;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-    }
-    .welcome p {
-      font-size: 13px;
-      color: var(--text-2);
-      max-width: 440px;
-    }
-    .site-pills {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      gap: 7px;
-      margin-top: 4px;
-    }
+    .welcome h2 { font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
+    .welcome p { font-size: 13px; color: var(--text-2); max-width: 440px; }
+    .site-pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; margin-top: 4px; }
     .site-pill {
       font-size: 11.5px;
       font-weight: 500;
@@ -1076,7 +1055,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
       border: 1px solid var(--border);
     }
 
-    /* ---------- Notices ---------- */
     .notice {
       display: flex;
       align-items: flex-start;
@@ -1094,7 +1072,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
     .notice.warn { border-color: rgba(245, 158, 11, 0.3); background: var(--amber-soft); color: #fde68a; }
     .notice.err { border-color: rgba(244, 63, 94, 0.34); background: var(--red-soft); color: #fecdd3; }
 
-    /* ---------- Main Card ---------- */
     .card {
       position: relative;
       overflow: hidden;
@@ -1125,12 +1102,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     .card > *:not(.hero-glow) { position: relative; z-index: 1; }
 
-    /* ---------- Media Preview ---------- */
-    .media-head {
-      display: flex;
-      gap: 14px;
-      align-items: center;
-    }
+    .media-head { display: flex; gap: 14px; align-items: center; }
     .thumb-wrap {
       position: relative;
       width: 120px;
@@ -1140,7 +1112,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
       flex-shrink: 0;
       background: #0a0a0e;
       border: 1px solid rgba(255, 255, 255, 0.14);
-      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5);
     }
     .thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
     .thumb-dur {
@@ -1167,14 +1138,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       -webkit-line-clamp: 2;
       -webkit-box-orient: vertical;
     }
-    .media-sub {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 8px;
-      font-size: 12.5px;
-      color: var(--text-2);
-    }
+    .media-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12.5px; color: var(--text-2); }
     .badge {
       display: inline-flex;
       align-items: center;
@@ -1187,13 +1151,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
       border: 1px solid var(--border);
       color: var(--text-2);
     }
-    .badge.lossless {
-      color: var(--accent-2);
-      border-color: var(--accent-border);
-      background: var(--accent-soft);
-    }
+    .badge.lossless { color: var(--accent-2); border-color: var(--accent-border); background: var(--accent-soft); }
 
-    /* ---------- Segmented Mode Tabs ---------- */
     .seg {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -1218,15 +1177,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
       cursor: pointer;
       transition: all 0.15s ease;
     }
-    .seg button:hover { color: var(--text-2); }
     .seg button.active {
       background: var(--card-2);
       border-color: var(--border-hi);
       color: var(--text);
-      box-shadow: 0 3px 12px rgba(0, 0, 0, 0.4);
     }
 
-    /* ---------- Option Tiles ---------- */
     .section-label {
       display: flex;
       align-items: center;
@@ -1237,11 +1193,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       letter-spacing: 0.06em;
       color: var(--muted);
     }
-    .opt-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-      gap: 8px;
-    }
+    .opt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
     .opt-grid.cols-3 { grid-template-columns: repeat(3, 1fr); }
 
     .opt {
@@ -1257,17 +1209,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
       cursor: pointer;
       transition: all 0.14s ease;
     }
-    .opt:hover {
-      background: var(--card-hover);
-      border-color: var(--border-hi);
-    }
-    .opt.active {
-      background: var(--accent-soft);
-      border-color: var(--accent-border);
-      box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.2);
-    }
+    .opt:hover { background: var(--card-hover); border-color: var(--border-hi); }
+    .opt.active { background: var(--accent-soft); border-color: var(--accent-border); }
     .opt-title { font-size: 13px; font-weight: 700; }
-    .opt.active .opt-title { color: #ecfdf5; }
     .opt-sub {
       font-size: 11px;
       color: var(--muted);
@@ -1278,7 +1222,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     .opt.active .opt-sub { color: var(--accent-2); }
 
-    /* ---------- Extras (Cover / Tags / Lyrics) ---------- */
     .extras-box {
       border-radius: 13px;
       border: 1px solid var(--border);
@@ -1288,13 +1231,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       flex-direction: column;
       gap: 10px;
     }
-    .extras-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
+    .extras-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
     .toggle-pills { display: flex; flex-wrap: wrap; gap: 6px; }
     .pill-toggle {
       display: inline-flex;
@@ -1309,24 +1246,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
       font-weight: 600;
       cursor: pointer;
       user-select: none;
-      transition: all 0.14s ease;
     }
     .pill-toggle input { display: none; }
-    .pill-toggle .dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--muted);
-    }
-    .pill-toggle.on {
-      border-color: var(--accent-border);
-      background: var(--accent-soft);
-      color: #d1fae5;
-    }
-    .pill-toggle.on .dot {
-      background: var(--accent-2);
-      box-shadow: 0 0 8px var(--accent);
-    }
+    .pill-toggle .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+    .pill-toggle.on { border-color: var(--accent-border); background: var(--accent-soft); color: #d1fae5; }
+    .pill-toggle.on .dot { background: var(--accent-2); box-shadow: 0 0 8px var(--accent); }
+
     .edit-tags-btn {
       border: none;
       background: transparent;
@@ -1360,7 +1285,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     .field input:focus { border-color: var(--accent-border); }
 
-    /* ---------- Downloads Queue ---------- */
     .jobs-list { display: flex; flex-direction: column; gap: 10px; }
     .job {
       background: #0e0e14;
@@ -1371,12 +1295,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       flex-direction: column;
       gap: 9px;
     }
-    .job-top {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-    }
+    .job-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
     .job-name {
       font-size: 13.5px;
       font-weight: 650;
@@ -1403,38 +1322,70 @@ HTML_PAGE = r"""<!DOCTYPE html>
       border: 1px solid var(--border-hi);
       cursor: pointer;
     }
-    .job-btn:hover { background: var(--card-hover); }
-    .job-btn.accent {
-      color: var(--accent-2);
-      background: var(--accent-soft);
-      border-color: var(--accent-border);
-    }
-    .job-stage {
-      font-size: 11.5px;
-      color: var(--text-2);
-      font-family: ui-monospace, SFMono-Regular, monospace;
-    }
-    .bar {
-      height: 5px;
-      width: 100%;
-      background: rgba(255, 255, 255, 0.07);
-      border-radius: 99px;
-      overflow: hidden;
-    }
-    .bar-fill {
-      height: 100%;
-      border-radius: 99px;
-      background: linear-gradient(90deg, var(--accent), var(--accent-2));
-      transition: width 0.25s ease;
-    }
+    .job-btn.accent { color: var(--accent-2); background: var(--accent-soft); border-color: var(--accent-border); }
+    .job-stage { font-size: 11.5px; color: var(--text-2); font-family: ui-monospace, SFMono-Regular, monospace; }
+    .bar { height: 5px; width: 100%; background: rgba(255, 255, 255, 0.07); border-radius: 99px; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.25s ease; }
     .bar-fill.err { background: var(--red); }
 
-    audio.mini-player {
+    audio.mini-player { width: 100%; height: 36px; margin-top: 2px; border-radius: 8px; color-scheme: dark; }
+
+    /* ---------- Devices / Mobile Sync Modal ---------- */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(6px);
+      z-index: 50;
+      display: grid;
+      place-items: center;
+      padding: 16px;
+    }
+    .modal {
       width: 100%;
-      height: 36px;
-      margin-top: 2px;
+      max-width: 460px;
+      background: var(--card);
+      border: 1px solid var(--border-hi);
+      border-radius: 20px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      box-shadow: var(--shadow);
+    }
+    .modal-head { display: flex; justify-content: space-between; align-items: center; }
+    .modal-head h3 { font-size: 16px; font-weight: 700; }
+    .qr-row {
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      background: #0e0e14;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+    }
+    .qr-box {
+      width: 96px;
+      height: 96px;
+      border-radius: 10px;
+      background: #fff;
+      padding: 6px;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+    }
+    .qr-box img { width: 100%; height: 100%; display: block; }
+    .url-pill {
+      display: block;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      font-size: 12px;
+      color: var(--accent-2);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      padding: 6px 9px;
       border-radius: 8px;
-      color-scheme: dark;
+      margin-top: 6px;
+      word-break: break-all;
     }
 
     .spin {
@@ -1453,6 +1404,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       .media-head { flex-direction: column; align-items: flex-start; }
       .thumb-wrap { width: 100%; height: 175px; }
       .meta-grid { grid-template-columns: 1fr; }
+      .chip-btn span.hide-sm { display: none; }
     }
   </style>
 </head>
@@ -1468,17 +1420,23 @@ HTML_PAGE = r"""<!DOCTYPE html>
           </svg>
         </div>
         <span class="brand-title">OmniFetch</span>
-        <span class="ver-pill">v2.3</span>
+        <span class="ver-pill">v3.0</span>
       </div>
 
       <div class="top-actions">
+        <button id="btn-devices" type="button" class="chip-btn" title="Use on Android, iOS, Mac & Windows">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="7" y="2" width="10" height="20" rx="2"/><path d="M12 18h.01"/>
+          </svg>
+          <span>Devices</span>
+        </button>
         <button id="btn-open-folder" type="button" class="chip-btn" title="Open Downloads Folder">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
           </svg>
-          <span>Downloads</span>
+          <span class="hide-sm">Downloads</span>
         </button>
-        <button id="btn-install-app" type="button" class="chip-btn" title="Pin to Kali Applications Menu">
+        <button id="btn-install-app" type="button" class="chip-btn" title="Install as App on this Device">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/>
           </svg>
@@ -1541,7 +1499,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
         </div>
       </div>
 
-      <!-- AUDIO / VIDEO TABS -->
       <div class="seg">
         <button type="button" id="tab-audio" class="active">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1557,7 +1514,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
         </button>
       </div>
 
-      <!-- AUDIO PANEL -->
       <div id="panel-audio" style="display:flex;flex-direction:column;gap:12px;">
         <div class="section-label">
           <span>Audio Format</span>
@@ -1567,7 +1523,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <div id="audio-honesty" class="notice"></div>
       </div>
 
-      <!-- VIDEO PANEL -->
       <div id="panel-video" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
         <div class="section-label"><span>Available Resolutions</span></div>
         <div id="video-grid" class="opt-grid"></div>
@@ -1575,7 +1530,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <div id="container-grid" class="opt-grid cols-3"></div>
       </div>
 
-      <!-- COVER ART, TAGS & LYRICS -->
       <div class="extras-box">
         <div class="extras-row">
           <div class="toggle-pills">
@@ -1599,26 +1553,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
         </div>
 
         <div id="meta-grid" class="meta-grid hidden">
-          <div class="field">
-            <label for="tag-title">Title</label>
-            <input id="tag-title" type="text" placeholder="Song title" />
-          </div>
-          <div class="field">
-            <label for="tag-artist">Artist</label>
-            <input id="tag-artist" type="text" placeholder="Artist" />
-          </div>
-          <div class="field">
-            <label for="tag-album">Album</label>
-            <input id="tag-album" type="text" placeholder="Optional" />
-          </div>
-          <div class="field">
-            <label for="tag-year">Year</label>
-            <input id="tag-year" type="text" placeholder="2026" />
-          </div>
+          <div class="field"><label for="tag-title">Title</label><input id="tag-title" type="text" /></div>
+          <div class="field"><label for="tag-artist">Artist</label><input id="tag-artist" type="text" /></div>
+          <div class="field"><label for="tag-album">Album</label><input id="tag-album" type="text" /></div>
+          <div class="field"><label for="tag-year">Year</label><input id="tag-year" type="text" /></div>
         </div>
       </div>
 
-      <!-- DOWNLOAD BUTTON -->
       <button id="btn-download" type="button" class="btn-primary btn-download">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3v12m0 0l-5-5m5 5l5-5M5 20h14"/>
@@ -1638,6 +1579,34 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
   </div>
 
+  <!-- MULTI-DEVICE & MOBILE MODAL -->
+  <div id="devices-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Use OmniFetch on Any Device</h3>
+        <button id="btn-close-devices" type="button" class="ghost-btn" style="font-size:18px;">&times;</button>
+      </div>
+
+      <div class="qr-row">
+        <div class="qr-box">
+          <img id="lan-qr-img" src="" alt="QR" onerror="this.parentElement.style.display='none'" />
+        </div>
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:13px;font-weight:700;">Android &amp; iOS (Wi-Fi App)</div>
+          <div style="font-size:11.5px;color:var(--text-2);margin-top:2px;">Scan with your phone camera or open this link, then tap <strong>Add to Home Screen</strong>:</div>
+          <span id="lan-url-text" class="url-pill">http://127.0.0.1:8080</span>
+        </div>
+      </div>
+
+      <div class="notice">
+        <span>
+          <strong>Android Share Menu:</strong> Once added to Home Screen on Android Chrome, tap <em>Share &rarr; OmniFetch</em> directly inside YouTube or SoundCloud.<br/><br/>
+          <strong>Windows / Mac / Linux:</strong> Download the standalone app from GitHub Releases or run <code>python3 omnifetch.py</code>.
+        </span>
+      </div>
+    </div>
+  </div>
+
   <script>
     const state = {
       media: null,
@@ -1646,6 +1615,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
       videoHeight: null,
       videoContainer: 'mp4',
       jobs: [],
+      deferredInstallPrompt: null,
+      isMobile: /Android|iPhone|iPad|iPod/i.test(navigator.userAgent),
+      isIOS: /iPhone|iPad|iPod/i.test(navigator.userAgent),
     };
 
     const AUDIO_OPTIONS = [
@@ -1655,20 +1627,36 @@ HTML_PAGE = r"""<!DOCTYPE html>
       { id: 'flac', title: 'FLAC', sub: 'Lossless' },
       { id: 'wav', title: 'WAV', sub: 'PCM' },
     ];
-
     const CONTAINERS = ['mp4', 'mkv', 'webm'];
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      state.deferredInstallPrompt = e;
+    });
 
     async function checkHealth() {
       try {
         const res = await fetch('/api/health');
         const data = await res.json();
         const shortPath = data.downloadDir.replace(/^\/home\/[^/]+/, '~');
-        document.getElementById('jobs-folder-sub').textContent = shortPath;
+        document.getElementById('jobs-folder-sub').textContent = state.isMobile ? 'Saves to Phone Downloads' : shortPath;
         document.getElementById('btn-open-folder').title = `Open ${data.downloadDir}`;
+        if (data.lanUrl) {
+          document.getElementById('lan-url-text').textContent = data.lanUrl;
+          document.getElementById('lan-qr-img').src =
+            `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(data.lanUrl)}`;
+        }
+        if (state.isMobile) {
+          document.getElementById('btn-open-folder').classList.add('hidden');
+        }
         if (!data.deps.yt_dlp || !data.deps.ffmpeg) {
           const warn = document.getElementById('dep-warning');
           warn.classList.remove('hidden');
-          warn.innerHTML = '<span><strong>Missing tools:</strong> Run <code>sudo apt update &amp;&amp; sudo apt install -y yt-dlp ffmpeg</code> in terminal, then reopen.</span>';
+          warn.innerHTML = '<span><strong>Missing tools:</strong> Install <code>yt-dlp</code> and <code>ffmpeg</code> on the host machine, then reopen.</span>';
         }
       } catch (e) {}
     }
@@ -1851,6 +1839,15 @@ HTML_PAGE = r"""<!DOCTYPE html>
         .replace(/'/g, '&#39;');
     }
 
+    function triggerBrowserDownload(job) {
+      const a = document.createElement('a');
+      a.href = `/api/file/${job.id}`;
+      a.download = job.filename || 'download';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+
     function renderJobs() {
       const card = document.getElementById('jobs-card');
       const list = document.getElementById('jobs-list');
@@ -1863,13 +1860,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
         const displayName = escapeHtml(j.filename || j.title);
         const dlName = escapeHtml(j.filename || 'download');
         const safeStage = escapeHtml(j.stage);
+        const folderBtn = state.isMobile
+          ? ''
+          : `<button type="button" class="job-btn accent" onclick="openFolder('${j.id}')">Open Folder</button>`;
+        const saveLabel = state.isMobile ? 'Save to Phone' : 'Save Copy';
         return `
         <div class="job">
           <div class="job-top">
             <span class="job-name">${displayName}</span>
             <div class="job-actions">
               ${j.status === 'done'
-                ? `<button type="button" class="job-btn accent" onclick="openFolder('${j.id}')">Open Folder</button><a class="job-btn" href="/api/file/${j.id}" download="${dlName}">Save Copy</a>`
+                ? `${folderBtn}<a class="job-btn ${state.isMobile ? 'accent' : ''}" href="/api/file/${j.id}" download="${dlName}">${saveLabel}</a>`
                 : `<span class="job-pct">${j.progress}%</span>`}
             </div>
           </div>
@@ -1910,6 +1911,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
           renderJobs();
           if (data.status === 'done' || data.status === 'error') {
             clearInterval(timer);
+            // On mobile / remote devices, automatically push the file to the device Downloads!
+            if (data.status === 'done' && state.isMobile && !job.autoDownloaded) {
+              job.autoDownloaded = true;
+              triggerBrowserDownload(job);
+            }
           }
         } catch {
           clearInterval(timer);
@@ -1935,6 +1941,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
     document.getElementById('tab-audio').addEventListener('click', () => setMode('audio'));
     document.getElementById('tab-video').addEventListener('click', () => setMode('video'));
     document.getElementById('btn-open-folder').addEventListener('click', () => openFolder(''));
+    document.getElementById('btn-devices').addEventListener('click', () => {
+      document.getElementById('devices-modal').classList.remove('hidden');
+    });
+    document.getElementById('btn-close-devices').addEventListener('click', () => {
+      document.getElementById('devices-modal').classList.add('hidden');
+    });
+    document.getElementById('devices-modal').addEventListener('click', (e) => {
+      if (e.target.id === 'devices-modal') {
+        document.getElementById('devices-modal').classList.add('hidden');
+      }
+    });
 
     const urlInput = document.getElementById('url-input');
     const clearBtn = document.getElementById('btn-clear');
@@ -1969,13 +1986,36 @@ HTML_PAGE = r"""<!DOCTYPE html>
     document.getElementById('btn-install-app').addEventListener('click', async () => {
       const btn = document.getElementById('btn-install-app');
       const toast = document.getElementById('install-toast');
+
+      // 1. Mobile / Browser PWA install prompt (Android Chrome, Desktop Chrome/Edge)
+      if (state.deferredInstallPrompt) {
+        state.deferredInstallPrompt.prompt();
+        const choice = await state.deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === 'accepted') {
+          state.deferredInstallPrompt = null;
+          setNotice(toast, 'ok', 'OmniFetch added to your Home Screen!');
+          toast.classList.remove('hidden');
+          btn.classList.add('ok');
+          btn.querySelector('span').textContent = 'Installed';
+        }
+        return;
+      }
+
+      // 2. iOS Safari instruction
+      if (state.isIOS) {
+        setNotice(toast, 'ok', 'On iPhone/iPad: Tap the Share button at the bottom of Safari, then tap "Add to Home Screen".');
+        toast.classList.remove('hidden');
+        return;
+      }
+
+      // 3. Desktop OS App Menu / Shortcut installer (Linux, macOS, Windows)
       btn.disabled = true;
       btn.querySelector('span').textContent = 'Installing...';
       try {
         const res = await fetch('/api/install-app', { method: 'POST' });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Install failed');
-        setNotice(toast, 'ok', 'Installed! Open "OmniFetch" from your Kali Applications Menu anytime.');
+        setNotice(toast, 'ok', data.message || 'Installed OmniFetch app!');
         toast.classList.remove('hidden');
         btn.classList.add('ok');
         btn.querySelector('span').textContent = 'Installed';
@@ -2066,6 +2106,18 @@ HTML_PAGE = r"""<!DOCTYPE html>
       }
     });
 
+    // Handle Android Share Sheet / ?url= query parameter automatically
+    (function checkSharedParams() {
+      const params = new URLSearchParams(window.location.search);
+      const shared = params.get('url') || params.get('text') || '';
+      const match = shared.match(/https?:\/\/[^\s]+/i);
+      if (match) {
+        urlInput.value = match[0];
+        syncInputButtons();
+        setTimeout(() => document.getElementById('inspect-form').requestSubmit(), 250);
+      }
+    })();
+
     checkHealth();
   </script>
 </body>
@@ -2074,12 +2126,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
 
 # =============================================================================
-# BUILT-IN HTTP SERVER (SERVES BOTH UI & API ON ONE PORT)
+# BUILT-IN HTTP SERVER
 # =============================================================================
 
 class OmniFetchHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
-        # Keep terminal output clean and quiet
         return
 
     def send_json(self, code: int, data: dict):
@@ -2109,13 +2160,25 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
 
+        if path == "/sw.js":
+            body = SW_JS.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
         if path == "/api/health":
+            port = self.server.server_address[1]
+            lan_ip = get_lan_ip()
             self.send_json(200, {
                 "app": "omnifetch",
                 "version": APP_VERSION,
                 "status": "ok",
                 "deps": check_dependencies(),
                 "downloadDir": str(DOWNLOAD_DIR),
+                "lanUrl": f"http://{lan_ip}:{port}",
             })
             return
 
@@ -2132,11 +2195,17 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
             manifest = {
                 "name": "OmniFetch",
                 "short_name": "OmniFetch",
+                "description": "Download real quality video & lossless audio with cover art and lyrics",
                 "start_url": "/",
                 "display": "standalone",
                 "background_color": "#0b0b0f",
                 "theme_color": "#0b0b0f",
-                "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}],
+                "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}],
+                "share_target": {
+                    "action": "/",
+                    "method": "GET",
+                    "params": {"title": "title", "text": "text", "url": "url"},
+                },
             }
             self.send_json(200, manifest)
             return
@@ -2178,7 +2247,6 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
             file_size = fpath.stat().st_size
             disp = make_content_disposition("inline" if is_stream else "attachment", fpath.name)
 
-            # Support HTTP Range requests for smooth audio seeking & proper filename on download
             range_header = self.headers.get("Range") if is_stream else None
             start = 0
             end = file_size - 1
@@ -2262,7 +2330,7 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
 
         if path == "/api/install-app":
             try:
-                res = install_kali_desktop_app()
+                res = install_desktop_app()
                 self.send_json(200, res)
             except Exception as exc:
                 self.send_json(500, {"error": str(exc)})
@@ -2294,32 +2362,28 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
         self.send_json(404, {"error": "Not found"})
 
 
-def start_server(bind_host: str = HOST, no_browser: bool = False):
-    """Find an available port, launch the server, and open in standalone app window mode."""
-    # If THIS exact version is already running on default port, reuse it.
-    # If an OLDER version is running there, ask it to shut down (or skip its port).
-    if bind_host == "127.0.0.1":
-        try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{DEFAULT_PORT}/api/health", timeout=0.5) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                if data.get("app") == "omnifetch":
-                    if data.get("version") == APP_VERSION:
-                        if not no_browser:
-                            open_app_window(f"http://127.0.0.1:{DEFAULT_PORT}")
-                        return
-                    # Older version running: request clean shutdown
-                    try:
-                        req = urllib.request.Request(
-                            f"http://127.0.0.1:{DEFAULT_PORT}/api/shutdown",
-                            data=b"{}",
-                            method="POST",
-                        )
-                        urllib.request.urlopen(req, timeout=0.5)
-                        time.sleep(0.35)
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+def start_server(bind_host: str = "0.0.0.0", no_browser: bool = False):
+    """Start OmniFetch server (accessible locally and over Wi-Fi for phones)."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{DEFAULT_PORT}/api/health", timeout=0.5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if data.get("app") == "omnifetch":
+                if data.get("version") == APP_VERSION:
+                    if not no_browser:
+                        open_app_window(f"http://127.0.0.1:{DEFAULT_PORT}")
+                    return
+                try:
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{DEFAULT_PORT}/api/shutdown",
+                        data=b"{}",
+                        method="POST",
+                    )
+                    urllib.request.urlopen(req, timeout=0.5)
+                    time.sleep(0.35)
+                except Exception:
+                    pass
+    except Exception:
+        pass
 
     server = None
     port = DEFAULT_PORT
@@ -2335,18 +2399,17 @@ def start_server(bind_host: str = HOST, no_browser: bool = False):
         raise RuntimeError("Could not bind to a local port.")
 
     local_url = f"http://127.0.0.1:{port}"
-    lan_url = f"http://{get_lan_ip()}:{port}" if bind_host == "0.0.0.0" else None
+    lan_url = f"http://{get_lan_ip()}:{port}"
     deps = check_dependencies()
-    print("\n==========================================")
-    print(f"  OmniFetch running at: {local_url}")
-    if lan_url:
-        print(f"  Phone / Wi-Fi URL:    {lan_url}")
-    print(f"  Downloads saved to:   {DOWNLOAD_DIR}")
+    print("\n==================================================")
+    print(f"  OmniFetch v{APP_VERSION} ({SYSTEM_OS})")
+    print(f"  Desktop App URL:     {local_url}")
+    print(f"  Android / iOS URL:   {lan_url}")
+    print(f"  Downloads saved to:  {DOWNLOAD_DIR}")
     if not deps["yt_dlp"] or not deps["ffmpeg"]:
-        print("  [!] Missing yt-dlp or ffmpeg. Run:")
-        print("      sudo apt update && sudo apt install -y yt-dlp ffmpeg")
+        print("  [!] Missing yt-dlp or ffmpeg on this machine.")
     print("  Press Ctrl+C to stop.")
-    print("==========================================\n")
+    print("==================================================\n")
 
     if not no_browser:
         threading.Timer(0.5, lambda: open_app_window(local_url)).start()
@@ -2360,16 +2423,15 @@ def start_server(bind_host: str = HOST, no_browser: bool = False):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="OmniFetch — Local Media Downloader")
-    parser.add_argument("--install-app", action="store_true", help="Install OmniFetch into Kali Applications Menu")
-    parser.add_argument("--lan", action="store_true", help="Allow access from your phone on the same Wi-Fi")
+    parser = argparse.ArgumentParser(description="OmniFetch — Cross-Platform Media Downloader")
+    parser.add_argument("--install-app", action="store_true", help="Install OmniFetch into OS Applications / Desktop")
+    parser.add_argument("--local-only", action="store_true", help="Bind only to 127.0.0.1 instead of 0.0.0.0")
     parser.add_argument("--no-browser", action="store_true", help="Run server without opening a window")
     args = parser.parse_args()
 
     if args.install_app:
-        info = install_kali_desktop_app()
-        print(f"Installed! Launcher: {info['desktopPath']}")
-        print(f"Binary: {info['binPath']}")
+        info = install_desktop_app()
+        print(info.get("message", "Installed!"))
         sys.exit(0)
 
-    start_server(bind_host="0.0.0.0" if args.lan else HOST, no_browser=args.no_browser)
+    start_server(bind_host="127.0.0.1" if args.local_only else "0.0.0.0", no_browser=args.no_browser)
