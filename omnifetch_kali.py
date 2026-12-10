@@ -33,6 +33,7 @@ except Exception:
 # CONFIGURATION & STATE
 # =============================================================================
 
+APP_VERSION = "2.2"
 HOST = "127.0.0.1"
 DEFAULT_PORT = int(os.environ.get("PORT", "8080"))
 DOWNLOAD_DIR = Path.home() / "Downloads" / "OmniFetch"
@@ -774,57 +775,52 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#09090b" />
+  <meta name="theme-color" content="#0b0b0f" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <title>OmniFetch</title>
   <style>
     :root {
-      --bg: #08080a;
-      --surface: rgba(20, 20, 24, 0.88);
-      --surface-solid: #121216;
-      --surface-2: #18181e;
-      --surface-hover: #202028;
+      --bg: #0b0b0f;
+      --card: #13131a;
+      --card-2: #191923;
+      --card-hover: #21212e;
       --border: rgba(255, 255, 255, 0.08);
-      --border-strong: rgba(255, 255, 255, 0.16);
-      --text: #f4f4f6;
-      --text-2: #a1a1b3;
-      --muted: #6c6c7e;
-      --primary: #fafafa;
-      --primary-text: #09090b;
-      --green: #10b981;
-      --green-soft: rgba(16, 185, 129, 0.12);
+      --border-hi: rgba(255, 255, 255, 0.17);
+      --text: #f5f5f7;
+      --text-2: #a4a4b8;
+      --muted: #6e6e85;
+      --accent: #10b981;
+      --accent-2: #34d399;
+      --accent-soft: rgba(16, 185, 129, 0.14);
+      --accent-border: rgba(16, 185, 129, 0.42);
       --amber: #f59e0b;
       --amber-soft: rgba(245, 158, 11, 0.12);
       --red: #f43f5e;
-      --red-soft: rgba(244, 63, 94, 0.12);
-      --radius-lg: 20px;
-      --radius-md: 14px;
-      --radius-sm: 10px;
-      --shadow: 0 20px 50px -20px rgba(0, 0, 0, 0.75);
+      --red-soft: rgba(244, 63, 94, 0.13);
+      --shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.85);
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
     html, body {
       min-height: 100vh;
-      background-color: var(--bg);
+      background: var(--bg);
       color: var(--text);
-      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
       -webkit-font-smoothing: antialiased;
       line-height: 1.45;
-      overflow-x: hidden;
     }
 
     body {
       background-image:
-        radial-gradient(ellipse 75% 42% at 50% -8%, rgba(16, 185, 129, 0.12), transparent 70%),
-        radial-gradient(ellipse 50% 35% at 85% 15%, rgba(255, 255, 255, 0.035), transparent 65%);
-      padding: 20px 16px 48px;
+        radial-gradient(ellipse 80% 40% at 50% -10%, rgba(16, 185, 129, 0.15), transparent 70%),
+        radial-gradient(ellipse 45% 30% at 90% 10%, rgba(99, 102, 241, 0.08), transparent 65%);
+      padding: 24px 18px 56px;
     }
 
-    .wrap {
-      max-width: 640px;
+    .app {
+      max-width: 660px;
       margin: 0 auto;
       display: flex;
       flex-direction: column;
@@ -837,92 +833,89 @@ HTML_PAGE = r"""<!DOCTYPE html>
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 4px 2px;
+      padding: 2px 2px 6px;
     }
     .brand {
       display: flex;
       align-items: center;
       gap: 10px;
-      font-weight: 700;
-      font-size: 16px;
-      letter-spacing: -0.03em;
     }
-    .brand-icon {
-      width: 30px;
-      height: 30px;
-      border-radius: 9px;
-      background: linear-gradient(145deg, #1d1d24, #111115);
-      border: 1px solid var(--border-strong);
+    .logo-box {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(145deg, #1d2422, #121218);
+      border: 1px solid var(--accent-border);
       display: grid;
       place-items: center;
-      color: var(--green);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      color: var(--accent-2);
+      box-shadow: 0 4px 18px -6px rgba(16, 185, 129, 0.55);
     }
-    .brand-status {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--green);
-      box-shadow: 0 0 10px var(--green);
+    .brand-title {
+      font-size: 17px;
+      font-weight: 750;
+      letter-spacing: -0.03em;
     }
-    .brand-status.warn {
-      background: var(--amber);
-      box-shadow: 0 0 10px var(--amber);
+    .ver-pill {
+      font-size: 10px;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      color: var(--accent-2);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      padding: 2px 7px;
+      border-radius: 999px;
     }
 
     .top-actions {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 8px;
     }
-
-    .icon-btn {
+    .chip-btn {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      height: 32px;
-      padding: 0 11px;
-      border-radius: 999px;
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 10px;
       border: 1px solid var(--border);
-      background: rgba(255, 255, 255, 0.03);
+      background: var(--card);
       color: var(--text-2);
       font-size: 12px;
-      font-weight: 500;
+      font-weight: 600;
       cursor: pointer;
-      transition: all 0.16s ease;
-      white-space: nowrap;
+      transition: all 0.15s ease;
     }
-    .icon-btn:hover {
-      background: rgba(255, 255, 255, 0.07);
-      border-color: var(--border-strong);
+    .chip-btn:hover {
+      background: var(--card-2);
+      border-color: var(--border-hi);
       color: var(--text);
     }
-    .icon-btn:disabled { opacity: 0.45; cursor: default; }
-    .icon-btn.ok { color: var(--green); border-color: rgba(16, 185, 129, 0.35); background: var(--green-soft); }
+    .chip-btn.ok {
+      color: var(--accent-2);
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+    }
+    .chip-btn:disabled { opacity: 0.55; cursor: default; }
 
-    /* ---------- Search / URL Pill ---------- */
-    .search-shell {
-      position: relative;
+    /* ---------- Search Bar ---------- */
+    .search-bar {
       display: flex;
       align-items: center;
       gap: 6px;
-      padding: 6px 6px 6px 14px;
-      border-radius: 18px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-      transition: border-color 0.2s ease, box-shadow 0.2s ease;
-      backdrop-filter: blur(16px);
+      padding: 7px 7px 7px 14px;
+      border-radius: 16px;
+      background: var(--card);
+      border: 1px solid var(--border-hi);
+      box-shadow: var(--shadow);
+      transition: border-color 0.18s ease, box-shadow 0.18s ease;
     }
-    .search-shell:focus-within {
-      border-color: rgba(255, 255, 255, 0.24);
-      box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.05), var(--shadow);
+    .search-bar:focus-within {
+      border-color: var(--accent-border);
+      box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.12), var(--shadow);
     }
-    .search-icon {
-      color: var(--muted);
-      flex-shrink: 0;
-      display: flex;
-    }
+    .search-icon { color: var(--muted); display: flex; flex-shrink: 0; }
     .search-input {
       flex: 1;
       min-width: 0;
@@ -931,17 +924,14 @@ HTML_PAGE = r"""<!DOCTYPE html>
       outline: none;
       color: var(--text);
       font-size: 14px;
-      padding: 8px 4px;
+      padding: 9px 6px;
     }
     .search-input::placeholder { color: var(--muted); }
 
     .ghost-btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      height: 34px;
-      padding: 0 10px;
-      border-radius: 11px;
+      height: 36px;
+      padding: 0 11px;
+      border-radius: 10px;
       border: none;
       background: transparent;
       color: var(--text-2);
@@ -959,109 +949,117 @@ HTML_PAGE = r"""<!DOCTYPE html>
       gap: 8px;
       height: 38px;
       padding: 0 18px;
-      border-radius: 12px;
+      border-radius: 11px;
       border: none;
-      background: var(--primary);
-      color: var(--primary-text);
+      background: var(--accent);
+      color: #04130d;
       font-size: 13px;
-      font-weight: 650;
-      letter-spacing: -0.01em;
+      font-weight: 700;
       cursor: pointer;
-      transition: transform 0.12s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+      transition: transform 0.12s ease, filter 0.15s ease, box-shadow 0.15s ease;
       white-space: nowrap;
     }
-    .btn-primary:hover { opacity: 0.92; box-shadow: 0 6px 20px -6px rgba(255, 255, 255, 0.45); }
+    .btn-primary:hover { filter: brightness(1.08); box-shadow: 0 8px 24px -8px rgba(16, 185, 129, 0.7); }
     .btn-primary:active { transform: scale(0.985); }
-    .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; box-shadow: none; }
+    .btn-primary:disabled { opacity: 0.45; cursor: not-allowed; filter: none; box-shadow: none; }
 
     .btn-download {
       width: 100%;
-      height: 46px;
-      border-radius: 14px;
-      font-size: 14px;
-      font-weight: 700;
+      height: 48px;
+      border-radius: 13px;
+      font-size: 14.5px;
+      font-weight: 750;
     }
 
-    /* ---------- Empty Hint ---------- */
-    .empty-hint {
+    /* ---------- Empty Welcome ---------- */
+    .welcome {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 36px 24px;
       text-align: center;
-      padding: 28px 16px;
-      color: var(--muted);
-      font-size: 13px;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 10px;
+      gap: 12px;
+    }
+    .welcome h2 {
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .welcome p {
+      font-size: 13px;
+      color: var(--text-2);
+      max-width: 440px;
     }
     .site-pills {
       display: flex;
       flex-wrap: wrap;
       justify-content: center;
-      gap: 6px;
+      gap: 7px;
+      margin-top: 4px;
     }
     .site-pill {
-      font-size: 11px;
+      font-size: 11.5px;
+      font-weight: 500;
       color: var(--text-2);
-      padding: 3px 9px;
+      padding: 4px 10px;
       border-radius: 999px;
+      background: var(--card-2);
       border: 1px solid var(--border);
-      background: rgba(255, 255, 255, 0.02);
     }
 
-    /* ---------- Alerts / Banners ---------- */
+    /* ---------- Notices ---------- */
     .notice {
       display: flex;
       align-items: flex-start;
       gap: 9px;
       font-size: 12px;
       line-height: 1.45;
-      padding: 10px 12px;
+      padding: 10px 13px;
       border-radius: 12px;
       border: 1px solid var(--border);
       background: rgba(255, 255, 255, 0.03);
       color: var(--text-2);
     }
     .notice svg { flex-shrink: 0; margin-top: 1px; }
-    .notice.ok { border-color: rgba(16, 185, 129, 0.28); background: var(--green-soft); color: #a7f3d0; }
-    .notice.warn { border-color: rgba(245, 158, 11, 0.28); background: var(--amber-soft); color: #fde68a; }
-    .notice.err { border-color: rgba(244, 63, 94, 0.32); background: var(--red-soft); color: #fecdd3; }
+    .notice.ok { border-color: rgba(16, 185, 129, 0.3); background: var(--accent-soft); color: #a7f3d0; }
+    .notice.warn { border-color: rgba(245, 158, 11, 0.3); background: var(--amber-soft); color: #fde68a; }
+    .notice.err { border-color: rgba(244, 63, 94, 0.34); background: var(--red-soft); color: #fecdd3; }
 
-    /* ---------- Main Surface Card ---------- */
+    /* ---------- Main Card ---------- */
     .card {
       position: relative;
       overflow: hidden;
-      background: var(--surface);
+      background: var(--card);
       border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      padding: 18px;
+      border-radius: 20px;
+      padding: 20px;
       display: flex;
       flex-direction: column;
       gap: 16px;
-      box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-      backdrop-filter: blur(18px);
-      animation: fadeUp 0.22s ease;
+      box-shadow: var(--shadow);
+      animation: fadeUp 0.2s ease;
     }
-
     @keyframes fadeUp {
       from { opacity: 0; transform: translateY(6px); }
       to { opacity: 1; transform: translateY(0); }
     }
-
-    /* Blurred artwork glow inside media card */
     .hero-glow {
       position: absolute;
-      inset: -40px -40px auto -40px;
-      height: 180px;
+      inset: -35px -35px auto -35px;
+      height: 170px;
       background-size: cover;
       background-position: center;
-      filter: blur(55px) saturate(1.4);
-      opacity: 0.2;
+      filter: blur(55px) saturate(1.5);
+      opacity: 0.22;
       pointer-events: none;
       z-index: 0;
     }
     .card > *:not(.hero-glow) { position: relative; z-index: 1; }
 
-    /* ---------- Media Header ---------- */
+    /* ---------- Media Preview ---------- */
     .media-head {
       display: flex;
       gap: 14px;
@@ -1069,43 +1067,31 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     .thumb-wrap {
       position: relative;
-      width: 112px;
-      height: 68px;
+      width: 120px;
+      height: 70px;
       border-radius: 12px;
       overflow: hidden;
       flex-shrink: 0;
-      background: #0d0d11;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+      background: #0a0a0e;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5);
     }
-    .thumb {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      display: block;
-    }
+    .thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
     .thumb-dur {
       position: absolute;
       right: 5px;
       bottom: 5px;
       padding: 1px 6px;
       border-radius: 5px;
-      background: rgba(0, 0, 0, 0.78);
-      backdrop-filter: blur(6px);
+      background: rgba(0, 0, 0, 0.8);
       font-size: 10.5px;
-      font-weight: 600;
+      font-weight: 700;
       font-family: ui-monospace, SFMono-Regular, monospace;
       color: #fff;
     }
-    .meta-col {
-      min-width: 0;
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-    }
+    .meta-col { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 5px; }
     .media-title {
-      font-size: 15px;
+      font-size: 15.5px;
       font-weight: 700;
       letter-spacing: -0.02em;
       line-height: 1.3;
@@ -1119,37 +1105,36 @@ HTML_PAGE = r"""<!DOCTYPE html>
       display: flex;
       align-items: center;
       flex-wrap: wrap;
-      gap: 7px;
-      font-size: 12px;
+      gap: 8px;
+      font-size: 12.5px;
       color: var(--text-2);
     }
     .badge {
       display: inline-flex;
       align-items: center;
-      gap: 4px;
       font-family: ui-monospace, SFMono-Regular, monospace;
       font-size: 10.5px;
       font-weight: 600;
-      padding: 2px 7px;
+      padding: 2px 8px;
       border-radius: 6px;
       background: rgba(255, 255, 255, 0.06);
       border: 1px solid var(--border);
       color: var(--text-2);
     }
     .badge.lossless {
-      color: var(--green);
-      border-color: rgba(16, 185, 129, 0.35);
-      background: var(--green-soft);
+      color: var(--accent-2);
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
     }
 
-    /* ---------- Segmented Mode Switcher ---------- */
+    /* ---------- Segmented Mode Tabs ---------- */
     .seg {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 4px;
       padding: 4px;
       border-radius: 13px;
-      background: rgba(0, 0, 0, 0.38);
+      background: #0c0c11;
       border: 1px solid var(--border);
     }
     .seg button {
@@ -1157,103 +1142,94 @@ HTML_PAGE = r"""<!DOCTYPE html>
       align-items: center;
       justify-content: center;
       gap: 7px;
-      height: 36px;
+      height: 38px;
       border-radius: 9px;
       border: 1px solid transparent;
       background: transparent;
       color: var(--muted);
       font-size: 13px;
-      font-weight: 600;
+      font-weight: 650;
       cursor: pointer;
-      transition: all 0.16s ease;
+      transition: all 0.15s ease;
     }
     .seg button:hover { color: var(--text-2); }
     .seg button.active {
-      background: var(--surface-2);
-      border-color: var(--border-strong);
+      background: var(--card-2);
+      border-color: var(--border-hi);
       color: var(--text);
-      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+      box-shadow: 0 3px 12px rgba(0, 0, 0, 0.4);
     }
 
-    /* ---------- Section Labels & Option Grids ---------- */
+    /* ---------- Option Tiles ---------- */
     .section-label {
       display: flex;
       align-items: center;
       justify-content: space-between;
       font-size: 11px;
-      font-weight: 600;
+      font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.06em;
       color: var(--muted);
     }
-
     .opt-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
       gap: 8px;
     }
     .opt-grid.cols-3 { grid-template-columns: repeat(3, 1fr); }
 
     .opt {
-      position: relative;
       text-align: left;
-      padding: 10px 12px;
-      border-radius: 13px;
-      background: rgba(255, 255, 255, 0.025);
+      padding: 11px 12px;
+      border-radius: 12px;
+      background: var(--card-2);
       border: 1px solid var(--border);
       color: var(--text);
       display: flex;
       flex-direction: column;
-      gap: 2px;
+      gap: 3px;
       cursor: pointer;
-      transition: all 0.15s ease;
+      transition: all 0.14s ease;
     }
     .opt:hover {
-      background: rgba(255, 255, 255, 0.055);
-      border-color: var(--border-strong);
-      transform: translateY(-1px);
+      background: var(--card-hover);
+      border-color: var(--border-hi);
     }
     .opt.active {
-      background: var(--primary);
-      border-color: var(--primary);
-      color: var(--primary-text);
-      box-shadow: 0 6px 20px -8px rgba(255, 255, 255, 0.45);
-      transform: none;
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.2);
     }
-    .opt-title { font-size: 13px; font-weight: 700; letter-spacing: -0.01em; }
+    .opt-title { font-size: 13px; font-weight: 700; }
+    .opt.active .opt-title { color: #ecfdf5; }
     .opt-sub {
       font-size: 11px;
       color: var(--muted);
       font-family: ui-monospace, SFMono-Regular, monospace;
-      font-variant-numeric: tabular-nums;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .opt.active .opt-sub { color: #52525b; }
+    .opt.active .opt-sub { color: var(--accent-2); }
 
-    /* ---------- Tags, Cover & Lyrics Strip ---------- */
-    .extras-panel {
-      border-radius: 14px;
+    /* ---------- Extras (Cover / Tags / Lyrics) ---------- */
+    .extras-box {
+      border-radius: 13px;
       border: 1px solid var(--border);
-      background: rgba(0, 0, 0, 0.24);
+      background: #0e0e14;
       padding: 12px;
       display: flex;
       flex-direction: column;
       gap: 10px;
     }
-    .extras-top {
+    .extras-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
       flex-wrap: wrap;
     }
-    .toggle-pills {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
+    .toggle-pills { display: flex; flex-wrap: wrap; gap: 6px; }
     .pill-toggle {
       display: inline-flex;
       align-items: center;
@@ -1261,32 +1237,30 @@ HTML_PAGE = r"""<!DOCTYPE html>
       padding: 5px 10px;
       border-radius: 999px;
       border: 1px solid var(--border);
-      background: rgba(255, 255, 255, 0.025);
+      background: var(--card-2);
       color: var(--muted);
       font-size: 11.5px;
       font-weight: 600;
       cursor: pointer;
       user-select: none;
-      transition: all 0.15s ease;
+      transition: all 0.14s ease;
     }
     .pill-toggle input { display: none; }
-    .pill-toggle .t-dot {
+    .pill-toggle .dot {
       width: 6px;
       height: 6px;
       border-radius: 50%;
       background: var(--muted);
-      transition: background 0.15s;
     }
     .pill-toggle.on {
-      border-color: rgba(16, 185, 129, 0.35);
-      background: var(--green-soft);
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
       color: #d1fae5;
     }
-    .pill-toggle.on .t-dot {
-      background: var(--green);
-      box-shadow: 0 0 8px var(--green);
+    .pill-toggle.on .dot {
+      background: var(--accent-2);
+      box-shadow: 0 0 8px var(--accent);
     }
-
     .edit-tags-btn {
       border: none;
       background: transparent;
@@ -1294,45 +1268,39 @@ HTML_PAGE = r"""<!DOCTYPE html>
       font-size: 11.5px;
       font-weight: 600;
       cursor: pointer;
-      padding: 4px 6px;
+      padding: 4px 8px;
       border-radius: 7px;
-      transition: color 0.15s, background 0.15s;
     }
-    .edit-tags-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
+    .edit-tags-btn:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); }
 
     .meta-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 8px;
-      padding-top: 8px;
+      padding-top: 10px;
       border-top: 1px solid var(--border);
     }
     .field { display: flex; flex-direction: column; gap: 4px; }
     .field label { font-size: 10.5px; font-weight: 600; color: var(--muted); }
     .field input {
       width: 100%;
-      background: rgba(0, 0, 0, 0.42);
+      background: var(--card-2);
       border: 1px solid var(--border);
       border-radius: 9px;
-      padding: 7px 10px;
+      padding: 8px 10px;
       color: var(--text);
       font-size: 12.5px;
       outline: none;
-      transition: border-color 0.15s;
     }
-    .field input:focus { border-color: var(--border-strong); }
+    .field input:focus { border-color: var(--accent-border); }
 
     /* ---------- Downloads Queue ---------- */
-    .jobs-list {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
+    .jobs-list { display: flex; flex-direction: column; gap: 10px; }
     .job {
-      background: rgba(0, 0, 0, 0.34);
+      background: #0e0e14;
       border: 1px solid var(--border);
       border-radius: 14px;
-      padding: 12px 14px;
+      padding: 13px 14px;
       display: flex;
       flex-direction: column;
       gap: 9px;
@@ -1344,65 +1312,70 @@ HTML_PAGE = r"""<!DOCTYPE html>
       gap: 10px;
     }
     .job-name {
-      font-size: 13px;
-      font-weight: 600;
+      font-size: 13.5px;
+      font-weight: 650;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
       min-width: 0;
     }
-    .job-actions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-shrink: 0;
-    }
+    .job-actions { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
     .job-pct {
       font-size: 11.5px;
-      font-weight: 600;
+      font-weight: 700;
       font-family: ui-monospace, SFMono-Regular, monospace;
-      font-variant-numeric: tabular-nums;
-      color: var(--text-2);
+      color: var(--accent-2);
     }
-    .job-link {
+    .job-btn {
       font-size: 11.5px;
-      font-weight: 600;
-      color: var(--green);
+      font-weight: 650;
+      color: var(--text);
       text-decoration: none;
-      padding: 3px 8px;
-      border-radius: 7px;
-      background: var(--green-soft);
-      border: 1px solid rgba(16, 185, 129, 0.25);
+      padding: 4px 10px;
+      border-radius: 8px;
+      background: var(--card-2);
+      border: 1px solid var(--border-hi);
       cursor: pointer;
     }
-    .job-link:hover { background: rgba(16, 185, 129, 0.2); }
+    .job-btn:hover { background: var(--card-hover); }
+    .job-btn.accent {
+      color: var(--accent-2);
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+    }
     .job-stage {
       font-size: 11.5px;
-      color: var(--muted);
+      color: var(--text-2);
       font-family: ui-monospace, SFMono-Regular, monospace;
     }
     .bar {
       height: 5px;
       width: 100%;
-      background: rgba(255, 255, 255, 0.06);
+      background: rgba(255, 255, 255, 0.07);
       border-radius: 99px;
       overflow: hidden;
     }
     .bar-fill {
       height: 100%;
       border-radius: 99px;
-      background: linear-gradient(90deg, #e4e4e7, #ffffff);
-      transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      transition: width 0.25s ease;
     }
-    .bar-fill.done { background: var(--green); }
     .bar-fill.err { background: var(--red); }
 
-    /* Spinner */
+    audio.mini-player {
+      width: 100%;
+      height: 36px;
+      margin-top: 2px;
+      border-radius: 8px;
+      color-scheme: dark;
+    }
+
     .spin {
       width: 14px;
       height: 14px;
-      border: 2px solid rgba(9, 9, 11, 0.25);
-      border-top-color: #09090b;
+      border: 2px solid rgba(4, 19, 13, 0.28);
+      border-top-color: #04130d;
       border-radius: 50%;
       animation: rot 0.7s linear infinite;
     }
@@ -1410,38 +1383,37 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     .hidden { display: none !important; }
 
-    @media (max-width: 520px) {
+    @media (max-width: 540px) {
       .media-head { flex-direction: column; align-items: flex-start; }
-      .thumb-wrap { width: 100%; height: 170px; }
+      .thumb-wrap { width: 100%; height: 175px; }
       .meta-grid { grid-template-columns: 1fr; }
-      .topbar { flex-wrap: wrap; }
     }
   </style>
 </head>
 <body>
-  <div class="wrap">
+  <div class="app">
 
     <!-- TOP BAR -->
     <header class="topbar">
       <div class="brand">
-        <div class="brand-icon">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+        <div class="logo-box">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 3v12m0 0l-5-5m5 5l5-5M5 20h14"/>
           </svg>
         </div>
-        <span>OmniFetch</span>
-        <span id="status-dot" class="brand-status" title="Local engine ready"></span>
+        <span class="brand-title">OmniFetch</span>
+        <span class="ver-pill">v2.2</span>
       </div>
 
       <div class="top-actions">
-        <button id="btn-open-folder" type="button" class="icon-btn" title="Open ~/Downloads/OmniFetch">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <button id="btn-open-folder" type="button" class="chip-btn" title="Open Downloads Folder">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
           </svg>
-          <span id="save-path-label">Folder</span>
+          <span>Downloads</span>
         </button>
-        <button id="btn-install-app" type="button" class="icon-btn" title="Install into Kali Applications Menu">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <button id="btn-install-app" type="button" class="chip-btn" title="Pin to Kali Applications Menu">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/>
           </svg>
           <span>Install App</span>
@@ -1452,16 +1424,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <div id="install-toast" class="notice ok hidden"></div>
     <div id="dep-warning" class="notice err hidden"></div>
 
-    <!-- FLOATING URL PILL -->
+    <!-- URL BAR -->
     <form id="inspect-form">
-      <div class="search-shell">
+      <div class="search-bar">
         <span class="search-icon">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
             <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
           </svg>
         </span>
-        <input id="url-input" class="search-input" type="text" placeholder="Paste any video or song link..." autocomplete="off" spellcheck="false" />
+        <input id="url-input" class="search-input" type="text" placeholder="Paste any YouTube, SoundCloud, Bandcamp or video link..." autocomplete="off" spellcheck="false" />
         <button id="btn-clear" type="button" class="ghost-btn hidden" title="Clear">&times;</button>
         <button id="btn-paste" type="button" class="ghost-btn" title="Paste link">Paste</button>
         <button id="btn-inspect" type="submit" class="btn-primary">
@@ -1471,19 +1443,21 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div id="inspect-error" class="notice err hidden" style="margin-top:10px;"></div>
     </form>
 
-    <!-- CLEAN EMPTY STATE -->
-    <div id="empty-hint" class="empty-hint">
-      <span>Native stream quality &bull; Auto cover art &amp; synced lyrics &bull; Saved directly to Kali</span>
+    <!-- WELCOME EMPTY STATE -->
+    <section id="empty-hint" class="welcome">
+      <h2>Download real quality — zero fake bloat</h2>
+      <p>Paste a link above to see every real resolution &amp; audio stream available, with automatic square cover art, artist tags, and synced lyrics.</p>
       <div class="site-pills">
         <span class="site-pill">YouTube</span>
+        <span class="site-pill">YouTube Music</span>
         <span class="site-pill">SoundCloud</span>
         <span class="site-pill">Bandcamp</span>
         <span class="site-pill">Instagram</span>
         <span class="site-pill">1,000+ sites</span>
       </div>
-    </div>
+    </section>
 
-    <!-- MEDIA CONFIGURATOR CARD -->
+    <!-- MEDIA CARD -->
     <section id="media-card" class="card hidden">
       <div id="hero-glow" class="hero-glow"></div>
 
@@ -1501,16 +1475,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
         </div>
       </div>
 
-      <!-- AUDIO / VIDEO SWITCHER -->
+      <!-- AUDIO / VIDEO TABS -->
       <div class="seg">
         <button type="button" id="tab-audio" class="active">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
           </svg>
           <span>Audio</span>
         </button>
         <button type="button" id="tab-video">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m10 9 5 3-5 3z"/>
           </svg>
           <span>Video</span>
@@ -1520,8 +1494,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <!-- AUDIO PANEL -->
       <div id="panel-audio" style="display:flex;flex-direction:column;gap:12px;">
         <div class="section-label">
-          <span>Format</span>
-          <span id="audio-hint-right" style="text-transform:none;font-weight:500;">Native stream first</span>
+          <span>Audio Format</span>
+          <span style="text-transform:none;font-weight:500;">Original = best real quality</span>
         </div>
         <div id="audio-grid" class="opt-grid"></div>
         <div id="audio-honesty" class="notice"></div>
@@ -1529,29 +1503,29 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
       <!-- VIDEO PANEL -->
       <div id="panel-video" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
-        <div class="section-label"><span>Resolution</span></div>
+        <div class="section-label"><span>Available Resolutions</span></div>
         <div id="video-grid" class="opt-grid"></div>
-        <div class="section-label" style="margin-top:2px;"><span>Container</span></div>
+        <div class="section-label" style="margin-top:2px;"><span>File Format</span></div>
         <div id="container-grid" class="opt-grid cols-3"></div>
       </div>
 
       <!-- COVER ART, TAGS & LYRICS -->
-      <div class="extras-panel">
-        <div class="extras-top">
+      <div class="extras-box">
+        <div class="extras-row">
           <div class="toggle-pills">
             <label class="pill-toggle on" id="pill-tags">
               <input id="chk-tags" type="checkbox" checked />
-              <span class="t-dot"></span>
+              <span class="dot"></span>
               <span>Cover &amp; Tags</span>
             </label>
             <label class="pill-toggle on" id="pill-lyrics">
               <input id="chk-lyrics" type="checkbox" checked />
-              <span class="t-dot"></span>
+              <span class="dot"></span>
               <span>Lyrics</span>
             </label>
             <label class="pill-toggle on" id="pill-lrc">
               <input id="chk-lrc" type="checkbox" checked />
-              <span class="t-dot"></span>
+              <span class="dot"></span>
               <span>.lrc File</span>
             </label>
           </div>
@@ -1578,16 +1552,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
         </div>
       </div>
 
-      <!-- PRIMARY DOWNLOAD ACTION -->
+      <!-- DOWNLOAD BUTTON -->
       <button id="btn-download" type="button" class="btn-primary btn-download">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3v12m0 0l-5-5m5 5l5-5M5 20h14"/>
         </svg>
         <span id="btn-download-label">Download</span>
       </button>
     </section>
 
-    <!-- DOWNLOADS LIST -->
+    <!-- DOWNLOADS QUEUE -->
     <section id="jobs-card" class="card hidden">
       <div class="section-label">
         <span>Downloads</span>
@@ -1626,10 +1600,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
         document.getElementById('jobs-folder-sub').textContent = shortPath;
         document.getElementById('btn-open-folder').title = `Open ${data.downloadDir}`;
         if (!data.deps.yt_dlp || !data.deps.ffmpeg) {
-          document.getElementById('status-dot').classList.add('warn');
           const warn = document.getElementById('dep-warning');
           warn.classList.remove('hidden');
-          warn.innerHTML = '<span><strong>Missing tools:</strong> Run <code>sudo apt update &amp;&amp; sudo apt install -y yt-dlp ffmpeg</code> in terminal, then refresh.</span>';
+          warn.innerHTML = '<span><strong>Missing tools:</strong> Run <code>sudo apt update &amp;&amp; sudo apt install -y yt-dlp ffmpeg</code> in terminal, then reopen.</span>';
         }
       } catch (e) {}
     }
@@ -1676,18 +1649,18 @@ HTML_PAGE = r"""<!DOCTYPE html>
           'ok',
           native.lossless
             ? `True lossless source (${native.codec}). Downloading untouched .${native.ext}.`
-            : `Zero re-encoding — exact ${native.codec} (${native.abr || '?'}k) .${native.ext} stream, no file bloat.`
+            : `Zero re-encoding — downloads the exact ${native.codec} (${native.abr || '?'}k) .${native.ext} stream with no fake file bloat.`
         );
       } else if (state.audioFormat === 'm4a' && nativeM4a) {
-        setNotice(banner, 'ok', `Native M4A (${nativeM4a.abr || '?'}k) available — grabbing directly with zero re-encoding.`);
+        setNotice(banner, 'ok', `Native M4A (${nativeM4a.abr || '?'}k) available — saving directly with zero re-encoding.`);
       } else if ((state.audioFormat === 'flac' || state.audioFormat === 'wav') && !native.lossless) {
         setNotice(
           banner,
           'warn',
-          `Source is lossy (${native.codec} ${native.abr || '?'}k). Converting to ${state.audioFormat.toUpperCase()} makes the file bigger without improving quality.`
+          `Source is lossy (${native.codec} ${native.abr || '?'}k). Converting to ${state.audioFormat.toUpperCase()} increases file size without adding sound quality.`
         );
       } else if (state.audioFormat === 'mp3') {
-        setNotice(banner, '', `Converts to high-bitrate MP3 (~260–320k VBR) for older players (file will be ~2x larger than Original ${native.ext.toUpperCase()}).`);
+        setNotice(banner, '', `Converts to high-bitrate MP3 (~260–320k VBR) for older players (~2x larger than Original ${native.ext.toUpperCase()}).`);
       } else {
         setNotice(banner, '', `Converts cleanly via FFmpeg to ${state.audioFormat.toUpperCase()}.`);
       }
@@ -1799,6 +1772,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
       setMode('audio');
     }
 
+    function isAudioFile(name) {
+      return /\.(mp3|m4a|flac|wav|opus|ogg|aac|webm)$/i.test(name || '');
+    }
+
     function renderJobs() {
       const card = document.getElementById('jobs-card');
       const list = document.getElementById('jobs-list');
@@ -1813,12 +1790,15 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <span class="job-name">${j.filename || j.title}</span>
             <div class="job-actions">
               ${j.status === 'done'
-                ? `<button type="button" class="job-link" onclick="openFolder()">Open</button><a class="job-link" href="/api/file/${j.id}" download>Save</a>`
+                ? `<button type="button" class="job-btn accent" onclick="openFolder()">Open Folder</button><a class="job-btn" href="/api/file/${j.id}" download>Save Copy</a>`
                 : `<span class="job-pct">${j.progress}%</span>`}
             </div>
           </div>
-          <div class="bar"><div class="bar-fill ${j.status === 'done' ? 'done' : j.status === 'error' ? 'err' : ''}" style="width:${j.progress}%"></div></div>
+          <div class="bar"><div class="bar-fill ${j.status === 'error' ? 'err' : ''}" style="width:${j.progress}%"></div></div>
           <div class="job-stage">${j.stage}</div>
+          ${j.status === 'done' && j.mode === 'audio' && isAudioFile(j.filename)
+            ? `<audio class="mini-player" controls preload="metadata" src="/api/stream/${j.id}"></audio>`
+            : ''}
         </div>
       `).join('');
     }
@@ -1843,10 +1823,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
         } catch {
           clearInterval(timer);
         }
-      }, 700);
+      }, 650);
     }
 
-    // Pill toggles sync
     function syncTogglePills() {
       document.getElementById('pill-tags').classList.toggle('on', document.getElementById('chk-tags').checked);
       document.getElementById('pill-lyrics').classList.toggle('on', document.getElementById('chk-lyrics').checked);
@@ -1866,7 +1845,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
     document.getElementById('tab-video').addEventListener('click', () => setMode('video'));
     document.getElementById('btn-open-folder').addEventListener('click', openFolder);
 
-    // URL Input Paste & Clear UX
     const urlInput = document.getElementById('url-input');
     const clearBtn = document.getElementById('btn-clear');
     const pasteBtn = document.getElementById('btn-paste');
@@ -1906,7 +1884,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         const res = await fetch('/api/install-app', { method: 'POST' });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Install failed');
-        setNotice(toast, 'ok', `Installed! Open "OmniFetch" from your Kali Applications Menu anytime.`);
+        setNotice(toast, 'ok', 'Installed! Open "OmniFetch" from your Kali Applications Menu anytime.');
         toast.classList.remove('hidden');
         btn.classList.add('ok');
         btn.querySelector('span').textContent = 'Installed';
@@ -1951,12 +1929,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
     document.getElementById('btn-download').addEventListener('click', async () => {
       if (!state.media) return;
       try {
+        const currentMode = state.mode;
         const res = await fetch('/api/download', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             url: state.media.url,
-            mode: state.mode,
+            mode: currentMode,
             height: state.videoHeight,
             container: state.videoContainer,
             audioFormat: state.audioFormat,
@@ -1979,6 +1958,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         if (!res.ok) throw new Error(data.error || 'Could not start download');
         const job = {
           id: data.taskId,
+          mode: currentMode,
           title: state.media.title,
           status: 'running',
           progress: 5,
@@ -2032,6 +2012,7 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
             body = HTML_PAGE.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -2040,6 +2021,7 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
         if path == "/api/health":
             self.send_json(200, {
                 "app": "omnifetch",
+                "version": APP_VERSION,
                 "status": "ok",
                 "deps": check_dependencies(),
                 "downloadDir": str(DOWNLOAD_DIR),
@@ -2061,8 +2043,8 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
                 "short_name": "OmniFetch",
                 "start_url": "/",
                 "display": "standalone",
-                "background_color": "#0a0a0c",
-                "theme_color": "#0a0a0c",
+                "background_color": "#0b0b0f",
+                "theme_color": "#0b0b0f",
                 "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}],
             }
             self.send_json(200, manifest)
@@ -2071,13 +2053,16 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/status/"):
             tid = path.split("/api/status/", 1)[1]
             with TASKS_LOCK:
-                task = dict(TASKS.get(tid, {"status": "error", "stage": "Task not found"}))
-            task.pop("filepath", None)
+                task = TASKS.get(tid)
+            if not task:
+                self.send_json(404, {"error": "Task not found"})
+                return
             self.send_json(200, task)
             return
 
-        if path.startswith("/api/file/"):
-            tid = path.split("/api/file/", 1)[1]
+        if path.startswith("/api/file/") or path.startswith("/api/stream/"):
+            is_stream = path.startswith("/api/stream/")
+            tid = path.split("/api/stream/" if is_stream else "/api/file/", 1)[1]
             with TASKS_LOCK:
                 task = TASKS.get(tid)
             if not task or not task.get("filepath"):
@@ -2087,9 +2072,22 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
             if not fpath.is_file():
                 self.send_json(404, {"error": "File missing on disk"})
                 return
+            ext_mime = {
+                ".mp3": "audio/mpeg",
+                ".m4a": "audio/mp4",
+                ".flac": "audio/flac",
+                ".wav": "audio/wav",
+                ".opus": "audio/ogg",
+                ".ogg": "audio/ogg",
+                ".webm": "audio/webm",
+                ".mp4": "video/mp4",
+                ".mkv": "video/x-matroska",
+            }
+            ctype = ext_mime.get(fpath.suffix.lower(), "application/octet-stream") if is_stream else "application/octet-stream"
             self.send_response(200)
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Disposition", f'attachment; filename="{fpath.name}"')
+            self.send_header("Content-Type", ctype)
+            if not is_stream:
+                self.send_header("Content-Disposition", f'attachment; filename="{fpath.name}"')
             self.send_header("Content-Length", str(fpath.stat().st_size))
             self.end_headers()
             with open(fpath, "rb") as f:
@@ -2159,20 +2157,38 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
                 self.send_json(500, {"error": str(exc)})
             return
 
+        if path == "/api/shutdown":
+            self.send_json(200, {"ok": True})
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
+
         self.send_json(404, {"error": "Not found"})
 
 
 def start_server(bind_host: str = HOST, no_browser: bool = False):
     """Find an available port, launch the server, and open in standalone app window mode."""
-    # If already running on the default port (e.g., user clicked desktop icon again), just open window
+    # If THIS exact version is already running on default port, reuse it.
+    # If an OLDER version is running there, ask it to shut down (or skip its port).
     if bind_host == "127.0.0.1":
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{DEFAULT_PORT}/api/health", timeout=0.5) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 if data.get("app") == "omnifetch":
-                    if not no_browser:
-                        open_app_window(f"http://127.0.0.1:{DEFAULT_PORT}")
-                    return
+                    if data.get("version") == APP_VERSION:
+                        if not no_browser:
+                            open_app_window(f"http://127.0.0.1:{DEFAULT_PORT}")
+                        return
+                    # Older version running: request clean shutdown
+                    try:
+                        req = urllib.request.Request(
+                            f"http://127.0.0.1:{DEFAULT_PORT}/api/shutdown",
+                            data=b"{}",
+                            method="POST",
+                        )
+                        urllib.request.urlopen(req, timeout=0.5)
+                        time.sleep(0.35)
+                    except Exception:
+                        pass
         except Exception:
             pass
 
