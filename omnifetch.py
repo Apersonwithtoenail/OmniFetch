@@ -1,5 +1,74 @@
 #!/usr/bin/env python3
 import argparse
+
+# === OmniFetch v3.1 Turbo Engine ===
+import os as _omni_os, time as _omni_time, socket as _omni_socket, shutil as _omni_shutil, subprocess as _omni_sp
+_omni_socket.setdefaulttimeout(10)
+_OMNI_META_CACHE = {}
+_OMNI_ORIG_RUN = _omni_sp.run
+_OMNI_ORIG_POPEN = _omni_sp.Popen
+_OMNI_ORIG_CHECK_OUTPUT = _omni_sp.check_output
+
+def _omni_turbo_cmd(cmd):
+    if not isinstance(cmd, (list, tuple)) or not cmd:
+        return cmd
+    exe = _omni_os.path.basename(str(cmd[0]))
+    if exe != "yt-dlp":
+        return cmd
+    c = list(cmd)
+    is_probe = any(x in c for x in ("--dump-json", "-J", "--dump-single-json", "-s", "--simulate"))
+    extra = []
+    if "--no-playlist" not in c:
+        extra += ["--no-playlist"]
+    if "--no-warnings" not in c:
+        extra += ["--no-warnings"]
+    if is_probe:
+        if "--extractor-args" not in c:
+            extra += ["--extractor-args", "youtube:skip=translated_subs"]
+    else:
+        if "-N" not in c and "--concurrent-fragments" not in c:
+            extra += ["-N", "8", "--http-chunk-size", "10M", "--buffer-size", "64K"]
+        if "--downloader" not in c and _omni_shutil.which("aria2c"):
+            extra += [
+                "--downloader", "http:aria2c",
+                "--downloader", "https:aria2c",
+                "--downloader-args", "aria2c:-x 16 -s 16 -k 1M --file-allocation=none --console-log-level=error"
+            ]
+    return [c[0]] + extra + c[1:]
+
+def _omni_cached_run(cmd, *args, **kwargs):
+    tcmd = _omni_turbo_cmd(cmd)
+    if isinstance(tcmd, list) and any(x in tcmd for x in ("--dump-json", "-J", "--dump-single-json")) and (kwargs.get("capture_output") or kwargs.get("stdout") == _omni_sp.PIPE):
+        key = tuple(tcmd)
+        hit = _OMNI_META_CACHE.get(key)
+        if hit and (_omni_time.time() - hit[0]) < 600:
+            return _omni_sp.CompletedProcess(tcmd, 0, stdout=hit[1], stderr="")
+        res = _OMNI_ORIG_RUN(tcmd, *args, **kwargs)
+        if res.returncode == 0 and res.stdout:
+            _OMNI_META_CACHE[key] = (_omni_time.time(), res.stdout)
+        return res
+    return _OMNI_ORIG_RUN(tcmd, *args, **kwargs)
+
+def _omni_cached_check_output(cmd, *args, **kwargs):
+    tcmd = _omni_turbo_cmd(cmd)
+    if isinstance(tcmd, list) and any(x in tcmd for x in ("--dump-json", "-J", "--dump-single-json")):
+        key = tuple(tcmd)
+        hit = _OMNI_META_CACHE.get(key)
+        if hit and (_omni_time.time() - hit[0]) < 600:
+            return hit[1]
+        out = _OMNI_ORIG_CHECK_OUTPUT(tcmd, *args, **kwargs)
+        _OMNI_META_CACHE[key] = (_omni_time.time(), out)
+        return out
+    return _OMNI_ORIG_CHECK_OUTPUT(tcmd, *args, **kwargs)
+
+def _omni_turbo_popen(cmd, *args, **kwargs):
+    return _OMNI_ORIG_POPEN(_omni_turbo_cmd(cmd), *args, **kwargs)
+
+_omni_sp.run = _omni_cached_run
+_omni_sp.check_output = _omni_cached_check_output
+_omni_sp.Popen = _omni_turbo_popen
+
+
 import base64
 import json
 import os
@@ -1420,7 +1489,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           </svg>
         </div>
         <span class="brand-title">OmniFetch</span>
-        <span class="ver-pill">v3.0</span>
+        <span class="ver-pill">v3.1</span>
       </div>
 
       <div class="top-actions">
