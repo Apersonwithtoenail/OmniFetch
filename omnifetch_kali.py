@@ -33,7 +33,7 @@ except Exception:
 # CONFIGURATION & STATE
 # =============================================================================
 
-APP_VERSION = "2.2"
+APP_VERSION = "2.3"
 HOST = "127.0.0.1"
 DEFAULT_PORT = int(os.environ.get("PORT", "8080"))
 DOWNLOAD_DIR = Path.home() / "Downloads" / "OmniFetch"
@@ -461,6 +461,72 @@ def safe_move_to_downloads(src_path: Path) -> Path:
             counter += 1
     shutil.move(str(src_path), str(dest))
     return dest
+
+
+def make_content_disposition(disposition: str, filename: str) -> str:
+    """
+    Build an RFC 5987 Content-Disposition header safe for Unicode filenames
+    (fixes Python http.server latin-1 UnicodeEncodeError on characters like '：' or 'ç').
+    """
+    clean_name = filename.replace("\r", "").replace("\n", "")
+    ascii_fallback = (
+        clean_name.encode("ascii", "ignore")
+        .decode("ascii")
+        .replace('"', "")
+        .replace("\\", "")
+        .strip()
+    )
+    if not ascii_fallback or ascii_fallback.startswith("."):
+        suffix = Path(clean_name).suffix.encode("ascii", "ignore").decode("ascii") or ".bin"
+        ascii_fallback = f"download{suffix}"
+    utf8_encoded = urllib.parse.quote(clean_name, safe="")
+    return f'{disposition}; filename="{ascii_fallback}"; filename*=UTF-8\'\'{utf8_encoded}'
+
+
+def open_in_file_manager(target_path: Path | None = None) -> str:
+    """
+    Open ~/Downloads/OmniFetch directly in the user's Linux file manager
+    (preferring Dolphin/Thunar/Nautilus over flaky xdg-open defaults),
+    selecting the exact downloaded file when supported.
+    """
+    DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    is_file = target_path is not None and target_path.is_file()
+    folder_path = target_path.parent if is_file else DOWNLOAD_DIR
+    env = os.environ.copy()
+
+    candidates = []
+    if is_file:
+        if shutil.which("dolphin"):
+            candidates.append(("dolphin", ["dolphin", "--select", str(target_path)]))
+        if shutil.which("nautilus"):
+            candidates.append(("nautilus", ["nautilus", "--select", str(target_path)]))
+        if shutil.which("nemo"):
+            candidates.append(("nemo", ["nemo", str(target_path)]))
+
+    for fm in ("dolphin", "thunar", "nautilus", "nemo", "pcmanfm", "caja"):
+        if shutil.which(fm):
+            candidates.append((fm, [fm, str(folder_path)]))
+
+    if shutil.which("gio"):
+        candidates.append(("gio", ["gio", "open", str(folder_path)]))
+    if shutil.which("xdg-open"):
+        candidates.append(("xdg-open", ["xdg-open", str(folder_path)]))
+
+    last_err = None
+    for name, cmd in candidates:
+        try:
+            subprocess.Popen(
+                cmd,
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            return name
+        except Exception as exc:
+            last_err = exc
+
+    raise RuntimeError(f"Could not launch file manager ({last_err or 'none found'})")
 
 
 # =============================================================================
@@ -1402,7 +1468,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           </svg>
         </div>
         <span class="brand-title">OmniFetch</span>
-        <span class="ver-pill">v2.2</span>
+        <span class="ver-pill">v2.3</span>
       </div>
 
       <div class="top-actions">
@@ -1776,6 +1842,15 @@ HTML_PAGE = r"""<!DOCTYPE html>
       return /\.(mp3|m4a|flac|wav|opus|ogg|aac|webm)$/i.test(name || '');
     }
 
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
     function renderJobs() {
       const card = document.getElementById('jobs-card');
       const list = document.getElementById('jobs-list');
@@ -1784,27 +1859,43 @@ HTML_PAGE = r"""<!DOCTYPE html>
         return;
       }
       card.classList.remove('hidden');
-      list.innerHTML = state.jobs.map(j => `
+      list.innerHTML = state.jobs.map(j => {
+        const displayName = escapeHtml(j.filename || j.title);
+        const dlName = escapeHtml(j.filename || 'download');
+        const safeStage = escapeHtml(j.stage);
+        return `
         <div class="job">
           <div class="job-top">
-            <span class="job-name">${j.filename || j.title}</span>
+            <span class="job-name">${displayName}</span>
             <div class="job-actions">
               ${j.status === 'done'
-                ? `<button type="button" class="job-btn accent" onclick="openFolder()">Open Folder</button><a class="job-btn" href="/api/file/${j.id}" download>Save Copy</a>`
+                ? `<button type="button" class="job-btn accent" onclick="openFolder('${j.id}')">Open Folder</button><a class="job-btn" href="/api/file/${j.id}" download="${dlName}">Save Copy</a>`
                 : `<span class="job-pct">${j.progress}%</span>`}
             </div>
           </div>
           <div class="bar"><div class="bar-fill ${j.status === 'error' ? 'err' : ''}" style="width:${j.progress}%"></div></div>
-          <div class="job-stage">${j.stage}</div>
+          <div class="job-stage">${safeStage}</div>
           ${j.status === 'done' && j.mode === 'audio' && isAudioFile(j.filename)
             ? `<audio class="mini-player" controls preload="metadata" src="/api/stream/${j.id}"></audio>`
             : ''}
-        </div>
-      `).join('');
+        </div>`;
+      }).join('');
     }
 
-    async function openFolder() {
-      try { await fetch('/api/open-folder', { method: 'POST' }); } catch (e) {}
+    async function openFolder(taskId) {
+      try {
+        const res = await fetch('/api/open-folder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ taskId: taskId || '' }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          const box = document.getElementById('inspect-error');
+          setNotice(box, 'err', err.error || 'Could not open Downloads folder.');
+          box.classList.remove('hidden');
+        }
+      } catch (e) {}
     }
 
     async function pollJob(job) {
@@ -1843,7 +1934,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     document.getElementById('tab-audio').addEventListener('click', () => setMode('audio'));
     document.getElementById('tab-video').addEventListener('click', () => setMode('video'));
-    document.getElementById('btn-open-folder').addEventListener('click', openFolder);
+    document.getElementById('btn-open-folder').addEventListener('click', () => openFolder(''));
 
     const urlInput = document.getElementById('url-input');
     const clearBtn = document.getElementById('btn-clear');
@@ -2084,14 +2175,48 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
                 ".mkv": "video/x-matroska",
             }
             ctype = ext_mime.get(fpath.suffix.lower(), "application/octet-stream") if is_stream else "application/octet-stream"
-            self.send_response(200)
+            file_size = fpath.stat().st_size
+            disp = make_content_disposition("inline" if is_stream else "attachment", fpath.name)
+
+            # Support HTTP Range requests for smooth audio seeking & proper filename on download
+            range_header = self.headers.get("Range") if is_stream else None
+            start = 0
+            end = file_size - 1
+            status_code = 200
+
+            if range_header and range_header.startswith("bytes="):
+                m = re.match(r"bytes=(\d*)-(\d*)", range_header)
+                if m:
+                    s_str, e_str = m.groups()
+                    if s_str:
+                        start = int(s_str)
+                    if e_str:
+                        end = min(int(e_str), file_size - 1)
+                    if start <= end < file_size:
+                        status_code = 206
+
+            length = max(0, end - start + 1)
+            self.send_response(status_code)
             self.send_header("Content-Type", ctype)
-            if not is_stream:
-                self.send_header("Content-Disposition", f'attachment; filename="{fpath.name}"')
-            self.send_header("Content-Length", str(fpath.stat().st_size))
+            self.send_header("Content-Disposition", disp)
+            self.send_header("Accept-Ranges", "bytes")
+            if status_code == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+            self.send_header("Content-Length", str(length))
             self.end_headers()
-            with open(fpath, "rb") as f:
-                shutil.copyfileobj(f, self.wfile)
+
+            try:
+                with open(fpath, "rb") as f:
+                    f.seek(start)
+                    remaining = length
+                    while remaining > 0:
+                        chunk = f.read(min(65536, remaining))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        remaining -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
             return
 
         self.send_json(404, {"error": "Not found"})
@@ -2145,14 +2270,18 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
 
         if path == "/api/open-folder":
             try:
-                if shutil.which("xdg-open"):
-                    subprocess.Popen(
-                        ["xdg-open", str(DOWNLOAD_DIR)],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        start_new_session=True,
-                    )
-                self.send_json(200, {"ok": True})
+                body = self.read_json()
+                tid = (body.get("taskId") or "").strip()
+                target = None
+                if tid:
+                    with TASKS_LOCK:
+                        task = TASKS.get(tid)
+                    if task and task.get("filepath"):
+                        candidate = Path(task["filepath"])
+                        if candidate.is_file():
+                            target = candidate
+                launched = open_in_file_manager(target)
+                self.send_json(200, {"ok": True, "launcher": launched})
             except Exception as exc:
                 self.send_json(500, {"error": str(exc)})
             return
