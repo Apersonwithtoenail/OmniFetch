@@ -33,7 +33,7 @@ except Exception:
 # CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "3.5"
+APP_VERSION = "3.6"
 SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 IS_WINDOWS = SYSTEM_OS == "Windows"
 IS_MAC = SYSTEM_OS == "Darwin"
@@ -51,8 +51,18 @@ TASKS_LOCK = threading.Lock()
 
 META_CACHE = {}
 SEARCH_CACHE = {}
+LIBRARY_META_CACHE = {}
 META_CACHE_LOCK = threading.Lock()
 META_CACHE_TTL = 600  # 10-minute RAM metadata & search cache
+META_CACHE_MAX = 64
+SEARCH_CACHE_MAX = 32
+
+
+def _cache_put(cache: dict, key, value, max_size: int):
+    if len(cache) >= max_size and key not in cache:
+        oldest_key = min(cache.items(), key=lambda kv: kv[1][0])[0]
+        cache.pop(oldest_key, None)
+    cache[key] = (time.time(), value)
 
 
 def clean_subprocess_env() -> dict:
@@ -707,7 +717,7 @@ def search_media(query: str, limit: int = 8) -> dict:
 
     out = {"query": q_clean, "results": results}
     with META_CACHE_LOCK:
-        SEARCH_CACHE[cache_key] = (time.time(), out)
+        _cache_put(SEARCH_CACHE, cache_key, out, SEARCH_CACHE_MAX)
     return out
 
 
@@ -875,7 +885,7 @@ def inspect_url(url: str) -> dict:
         } if native_m4a else None,
     }
     with META_CACHE_LOCK:
-        META_CACHE[url] = (time.time(), result)
+        _cache_put(META_CACHE, url, result, META_CACHE_MAX)
     return result
 
 
@@ -1094,24 +1104,27 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <title>OmniFetch</title>
   <style>
     :root {
-      --bg: #0b0b0f;
-      --card: #13131a;
-      --card-2: #191923;
-      --card-hover: #21212e;
-      --border: rgba(255, 255, 255, 0.08);
-      --border-hi: rgba(255, 255, 255, 0.17);
-      --text: #f5f5f7;
-      --text-2: #a4a4b8;
-      --muted: #6e6e85;
+      --bg: #07090e;
+      --card: rgba(20, 24, 34, 0.58);
+      --card-2: rgba(255, 255, 255, 0.045);
+      --card-hover: rgba(255, 255, 255, 0.085);
+      --border: rgba(255, 255, 255, 0.11);
+      --border-hi: rgba(255, 255, 255, 0.22);
+      --glass-top: inset 0 1px 0 rgba(255, 255, 255, 0.15), inset 0 -1px 0 rgba(255, 255, 255, 0.03);
+      --glass-grad: linear-gradient(155deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.02) 45%, rgba(16, 185, 129, 0.035) 100%);
+      --text: #f5f7fb;
+      --text-2: #a9b2c6;
+      --muted: #6f788f;
       --accent: #10b981;
       --accent-2: #34d399;
-      --accent-soft: rgba(16, 185, 129, 0.14);
-      --accent-border: rgba(16, 185, 129, 0.42);
+      --accent-soft: rgba(16, 185, 129, 0.16);
+      --accent-border: rgba(52, 211, 153, 0.45);
       --amber: #f59e0b;
-      --amber-soft: rgba(245, 158, 11, 0.12);
+      --amber-soft: rgba(245, 158, 11, 0.14);
       --red: #f43f5e;
-      --red-soft: rgba(244, 63, 94, 0.13);
-      --shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.85);
+      --red-soft: rgba(244, 63, 94, 0.15);
+      --shadow: 0 22px 54px -22px rgba(0, 0, 0, 0.78), var(--glass-top);
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -1129,9 +1142,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     body {
       background-image:
-        radial-gradient(ellipse 80% 40% at 50% -10%, rgba(16, 185, 129, 0.15), transparent 70%),
-        radial-gradient(ellipse 45% 30% at 90% 10%, rgba(99, 102, 241, 0.08), transparent 65%);
-      padding: calc(18px + env(safe-area-inset-top)) 16px calc(52px + env(safe-area-inset-bottom));
+        radial-gradient(ellipse 75% 42% at 22% -8%, rgba(16, 185, 129, 0.20), transparent 68%),
+        radial-gradient(ellipse 60% 38% at 88% 8%, rgba(56, 189, 248, 0.14), transparent 65%),
+        radial-gradient(ellipse 55% 40% at 50% 105%, rgba(99, 102, 241, 0.11), transparent 70%);
+      background-attachment: fixed;
+      padding: calc(18px + env(safe-area-inset-top)) 16px calc(72px + env(safe-area-inset-bottom));
     }
 
     .app {
@@ -1215,7 +1230,14 @@ HTML_PAGE = r"""<!DOCTYPE html>
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      padding: 2px 2px 4px;
+      padding: 10px 14px;
+      border-radius: 18px;
+      background: var(--card);
+      background-image: var(--glass-grad);
+      backdrop-filter: blur(12px) saturate(145%);
+      -webkit-backdrop-filter: blur(12px) saturate(145%);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow);
     }
     .brand { display: flex; align-items: center; gap: 9px; }
     .logo-box {
@@ -1266,11 +1288,14 @@ HTML_PAGE = r"""<!DOCTYPE html>
       align-items: center;
       gap: 6px;
       padding: 7px 7px 7px 14px;
-      border-radius: 16px;
+      border-radius: 18px;
       background: var(--card);
+      background-image: var(--glass-grad);
+      backdrop-filter: blur(12px) saturate(145%);
+      -webkit-backdrop-filter: blur(12px) saturate(145%);
       border: 1px solid var(--border-hi);
       box-shadow: var(--shadow);
-      transition: border-color 0.18s ease, box-shadow 0.18s ease;
+      transition: border-color 0.2s var(--ease), transform 0.2s var(--ease);
     }
     .search-bar:focus-within {
       border-color: var(--accent-border);
@@ -1327,14 +1352,18 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     .welcome {
       background: var(--card);
+      background-image: var(--glass-grad);
+      backdrop-filter: blur(12px) saturate(145%);
+      -webkit-backdrop-filter: blur(12px) saturate(145%);
       border: 1px solid var(--border);
-      border-radius: 20px;
+      border-radius: 22px;
       padding: 34px 22px;
       text-align: center;
       display: flex;
       flex-direction: column;
       align-items: center;
       gap: 11px;
+      box-shadow: var(--shadow);
     }
     .welcome h2 { font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
     .welcome p { font-size: 13px; color: var(--text-2); max-width: 440px; }
@@ -1370,18 +1399,34 @@ HTML_PAGE = r"""<!DOCTYPE html>
       position: relative;
       overflow: hidden;
       background: var(--card);
+      background-image: var(--glass-grad);
+      backdrop-filter: blur(12px) saturate(145%);
+      -webkit-backdrop-filter: blur(12px) saturate(145%);
       border: 1px solid var(--border);
-      border-radius: 20px;
+      border-radius: 22px;
       padding: 20px;
       display: flex;
       flex-direction: column;
       gap: 16px;
       box-shadow: var(--shadow);
-      animation: fadeUp 0.2s ease;
+      animation: fadeUp 0.26s var(--ease);
     }
     @keyframes fadeUp {
-      from { opacity: 0; transform: translateY(6px); }
-      to { opacity: 1; transform: translateY(0); }
+      from { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.992); }
+      to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    }
+    .lib-list, .jobs-list, .search-list {
+      content-visibility: auto;
+      contain-intrinsic-size: 320px;
+    }
+    .chip-btn:active, .opt:active, .t-btn:active, .sr-item:active, .lib-item:active {
+      transform: scale(0.975);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
     }
     .hero-glow {
       position: absolute;
@@ -2757,18 +2802,30 @@ HTML_PAGE = r"""<!DOCTYPE html>
         try {
           const res = await fetch(`/api/status/${job.id}`);
           const data = await res.json();
-          job.status = data.status;
-          job.progress = data.progress || 0;
-          job.stage = data.stage || '';
-          if (data.filename) job.filename = data.filename;
-          renderJobs();
-          if (data.status === 'done' || data.status === 'error') {
+          const nextStatus = data.status;
+          const nextProg = data.progress || 0;
+          const nextStage = data.stage || '';
+          const nextFile = data.filename || job.filename;
+          const changed = (
+            job.status !== nextStatus ||
+            job.progress !== nextProg ||
+            job.stage !== nextStage ||
+            job.filename !== nextFile
+          );
+          if (changed) {
+            job.status = nextStatus;
+            job.progress = nextProg;
+            job.stage = nextStage;
+            job.filename = nextFile;
+            renderJobs();
+          }
+          if (nextStatus === 'done' || nextStatus === 'error') {
             clearInterval(timer);
-            if (data.status === 'done') {
+            if (nextStatus === 'done') {
               loadLibrary();
             }
             // On mobile / remote devices, automatically push the file to the device Downloads!
-            if (data.status === 'done' && state.isMobile && !job.autoDownloaded) {
+            if (nextStatus === 'done' && state.isMobile && !job.autoDownloaded) {
               job.autoDownloaded = true;
               triggerBrowserDownload(job);
             }
@@ -2776,7 +2833,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         } catch {
           clearInterval(timer);
         }
-      }, 650);
+      }, 850);
     }
 
     function syncTogglePills() {
@@ -3326,6 +3383,21 @@ HTML_PAGE = r"""<!DOCTYPE html>
       loadTrackLyrics(item);
       renderLibrary();
       syncPlayIcons();
+
+      if ('mediaSession' in navigator) {
+        try {
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: item.title,
+            artist: item.artist,
+            album: item.album || 'OmniFetch',
+            artwork: item.coverUrl ? [{ src: item.coverUrl, sizes: '600x600', type: 'image/jpeg' }] : [],
+          });
+          navigator.mediaSession.setActionHandler('play', () => activeMediaEl().play().catch(() => {}));
+          navigator.mediaSession.setActionHandler('pause', () => activeMediaEl().pause());
+          navigator.mediaSession.setActionHandler('previoustrack', () => playPrev());
+          navigator.mediaSession.setActionHandler('nexttrack', () => playNext(false));
+        } catch (e) {}
+      }
     }
 
     async function playLibraryByName(encName) {
@@ -3599,7 +3671,15 @@ def list_library_items() -> list[dict]:
     for mtime, size, p in files[:200]:
         ext = p.suffix.lower()
         kind = "video" if ext in VIDEO_EXTS else "audio"
-        meta, _, _ = extract_media_meta(p, want_cover=False, want_lyrics=False)
+        cache_key = (p.name, int(mtime), size)
+        with META_CACHE_LOCK:
+            meta = LIBRARY_META_CACHE.get(cache_key)
+        if meta is None:
+            meta, _, _ = extract_media_meta(p, want_cover=False, want_lyrics=False)
+            with META_CACHE_LOCK:
+                if len(LIBRARY_META_CACHE) > 500:
+                    LIBRARY_META_CACHE.clear()
+                LIBRARY_META_CACHE[cache_key] = meta
         has_lrc = p.with_suffix(".lrc").is_file()
         enc_name = urllib.parse.quote(p.name, safe="")
         items.append({
