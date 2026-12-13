@@ -33,7 +33,7 @@ except Exception:
 # CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "3.6"
+APP_VERSION = "3.6.1"
 SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 IS_WINDOWS = SYSTEM_OS == "Windows"
 IS_MAC = SYSTEM_OS == "Darwin"
@@ -408,14 +408,22 @@ def install_desktop_app() -> dict:
     desktop_path = apps_dir / "omnifetch.desktop"
 
     if src_path != dest_bin:
+        dest_tmp = dest_bin.with_suffix(".tmp")
         if is_frozen:
-            shutil.copy2(str(src_path), str(dest_bin))
+            copy_src = src_path
+            if not copy_src.is_file() and Path("/proc/self/exe").exists():
+                copy_src = Path("/proc/self/exe")
+            with open(copy_src, "rb") as fin, open(dest_tmp, "wb") as fout:
+                shutil.copyfileobj(fin, fout)
         else:
             raw_code = src_path.read_text(encoding="utf-8-sig").replace("\r\n", "\n").lstrip("\n")
             if not raw_code.startswith("#!"):
                 raw_code = "#!/usr/bin/env python3\n" + raw_code
-            dest_bin.write_text(raw_code, encoding="utf-8")
-    dest_bin.chmod(0o755)
+            dest_tmp.write_text(raw_code, encoding="utf-8")
+        dest_tmp.chmod(0o755)
+        os.replace(dest_tmp, dest_bin)
+    else:
+        dest_bin.chmod(0o755)
     icon_path.write_text(APP_ICON_SVG, encoding="utf-8")
 
     exec_line = f"{dest_bin}" if is_frozen else f"python3 {dest_bin}"
