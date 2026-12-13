@@ -1,74 +1,5 @@
 #!/usr/bin/env python3
 import argparse
-
-# === OmniFetch v3.1 Turbo Engine ===
-import os as _omni_os, time as _omni_time, socket as _omni_socket, shutil as _omni_shutil, subprocess as _omni_sp
-_omni_socket.setdefaulttimeout(10)
-_OMNI_META_CACHE = {}
-_OMNI_ORIG_RUN = _omni_sp.run
-_OMNI_ORIG_POPEN = _omni_sp.Popen
-_OMNI_ORIG_CHECK_OUTPUT = _omni_sp.check_output
-
-def _omni_turbo_cmd(cmd):
-    if not isinstance(cmd, (list, tuple)) or not cmd:
-        return cmd
-    exe = _omni_os.path.basename(str(cmd[0]))
-    if exe != "yt-dlp":
-        return cmd
-    c = list(cmd)
-    is_probe = any(x in c for x in ("--dump-json", "-J", "--dump-single-json", "-s", "--simulate"))
-    extra = []
-    if "--no-playlist" not in c:
-        extra += ["--no-playlist"]
-    if "--no-warnings" not in c:
-        extra += ["--no-warnings"]
-    if is_probe:
-        if "--extractor-args" not in c:
-            extra += ["--extractor-args", "youtube:skip=translated_subs"]
-    else:
-        if "-N" not in c and "--concurrent-fragments" not in c:
-            extra += ["-N", "8", "--http-chunk-size", "10M", "--buffer-size", "64K"]
-        if "--downloader" not in c and _omni_shutil.which("aria2c"):
-            extra += [
-                "--downloader", "http:aria2c",
-                "--downloader", "https:aria2c",
-                "--downloader-args", "aria2c:-x 16 -s 16 -k 1M --file-allocation=none --console-log-level=error"
-            ]
-    return [c[0]] + extra + c[1:]
-
-def _omni_cached_run(cmd, *args, **kwargs):
-    tcmd = _omni_turbo_cmd(cmd)
-    if isinstance(tcmd, list) and any(x in tcmd for x in ("--dump-json", "-J", "--dump-single-json")) and (kwargs.get("capture_output") or kwargs.get("stdout") == _omni_sp.PIPE):
-        key = tuple(tcmd)
-        hit = _OMNI_META_CACHE.get(key)
-        if hit and (_omni_time.time() - hit[0]) < 600:
-            return _omni_sp.CompletedProcess(tcmd, 0, stdout=hit[1], stderr="")
-        res = _OMNI_ORIG_RUN(tcmd, *args, **kwargs)
-        if res.returncode == 0 and res.stdout:
-            _OMNI_META_CACHE[key] = (_omni_time.time(), res.stdout)
-        return res
-    return _OMNI_ORIG_RUN(tcmd, *args, **kwargs)
-
-def _omni_cached_check_output(cmd, *args, **kwargs):
-    tcmd = _omni_turbo_cmd(cmd)
-    if isinstance(tcmd, list) and any(x in tcmd for x in ("--dump-json", "-J", "--dump-single-json")):
-        key = tuple(tcmd)
-        hit = _OMNI_META_CACHE.get(key)
-        if hit and (_omni_time.time() - hit[0]) < 600:
-            return hit[1]
-        out = _OMNI_ORIG_CHECK_OUTPUT(tcmd, *args, **kwargs)
-        _OMNI_META_CACHE[key] = (_omni_time.time(), out)
-        return out
-    return _OMNI_ORIG_CHECK_OUTPUT(tcmd, *args, **kwargs)
-
-def _omni_turbo_popen(cmd, *args, **kwargs):
-    return _OMNI_ORIG_POPEN(_omni_turbo_cmd(cmd), *args, **kwargs)
-
-_omni_sp.run = _omni_cached_run
-_omni_sp.check_output = _omni_cached_check_output
-_omni_sp.Popen = _omni_turbo_popen
-
-
 import base64
 import json
 import os
@@ -102,7 +33,7 @@ except Exception:
 # CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "3.0"
+APP_VERSION = "3.2"
 SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 IS_WINDOWS = SYSTEM_OS == "Windows"
 IS_MAC = SYSTEM_OS == "Darwin"
@@ -117,6 +48,10 @@ TMP_ROOT.mkdir(parents=True, exist_ok=True)
 
 TASKS = {}
 TASKS_LOCK = threading.Lock()
+
+META_CACHE = {}
+META_CACHE_LOCK = threading.Lock()
+META_CACHE_TTL = 600  # 10-minute RAM metadata cache
 
 
 def check_dependencies() -> dict:
@@ -647,6 +582,11 @@ def inspect_url(url: str) -> dict:
     if not deps["yt_dlp"]:
         raise RuntimeError("yt-dlp is not installed on this server/machine.")
 
+    with META_CACHE_LOCK:
+        cached = META_CACHE.get(url)
+        if cached and (time.time() - cached[0]) < META_CACHE_TTL:
+            return cached[1]
+
     cmd = ["yt-dlp", "--dump-single-json", "--no-playlist", "--no-warnings", url]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
     if proc.returncode != 0:
@@ -661,15 +601,20 @@ def inspect_url(url: str) -> dict:
     native_m4a = None
 
     for f in formats:
-        vcodec = f.get("vcodec") or "none"
-        acodec = f.get("acodec") or "none"
+        raw_vcodec = f.get("vcodec")
+        raw_acodec = f.get("acodec")
+        protocol = (f.get("protocol") or "").lower()
         ext = (f.get("ext") or "m4a").lower()
+        if ext == "mhtml" or protocol == "mhtml":
+            continue
+
         height = f.get("height")
         abr = f.get("abr") or f.get("tbr") or 0
         size = f.get("filesize") or f.get("filesize_approx") or 0
         fmt_id = str(f.get("format_id") or "")
 
-        if vcodec == "none" and acodec != "none":
+        if raw_vcodec == "none" and raw_acodec not in (None, "none"):
+            acodec = str(raw_acodec)
             is_lossless = acodec.lower() in ("flac", "alac", "pcm", "wav", "pcm_s16le", "pcm_s24le") or ext in ("flac", "wav", "aiff")
             candidate = {
                 "formatId": fmt_id,
@@ -685,17 +630,28 @@ def inspect_url(url: str) -> dict:
             if ext == "m4a" and (native_m4a is None or candidate["abr"] > native_m4a["abr"]):
                 native_m4a = candidate
 
-        if vcodec != "none" and height and height >= 144:
+        if raw_vcodec != "none" and height and height >= 144:
             fps = f.get("fps") or 30
             existing = video_by_height.get(height)
             if existing is None or (f.get("tbr") or 0) > (existing.get("tbr") or 0):
                 video_by_height[height] = {
                     "height": int(height),
                     "fps": int(round(fps)) if fps else 30,
-                    "vcodec": vcodec.split(".")[0],
+                    "vcodec": str(raw_vcodec or ext).split(".")[0],
                     "tbr": f.get("tbr") or 0,
                     "size": size,
                 }
+
+    if not video_by_height and info.get("height") and info.get("height") >= 144 and info.get("vcodec") != "none" and (info.get("ext") or "").lower() != "mhtml":
+        h = int(info["height"])
+        fps = info.get("fps") or 30
+        video_by_height[h] = {
+            "height": h,
+            "fps": int(round(fps)) if fps else 30,
+            "vcodec": str(info.get("vcodec") or info.get("ext") or "mp4").split(".")[0],
+            "tbr": info.get("tbr") or 0,
+            "size": info.get("filesize") or info.get("filesize_approx") or 0,
+        }
 
     if best_audio is None:
         ext = (info.get("ext") or "m4a").lower()
@@ -728,7 +684,7 @@ def inspect_url(url: str) -> dict:
             "sizeText": format_bytes(est_total),
         })
 
-    return {
+    result = {
         "url": url,
         "title": info.get("title") or "Untitled Media",
         "uploader": info.get("uploader") or info.get("channel") or "Unknown",
@@ -751,6 +707,9 @@ def inspect_url(url: str) -> dict:
             "abr": native_m4a["abr"],
         } if native_m4a else None,
     }
+    with META_CACHE_LOCK:
+        META_CACHE[url] = (time.time(), result)
+    return result
 
 
 def update_task(task_id: str, **kwargs):
@@ -778,7 +737,21 @@ def run_download_worker(task_id: str, payload: dict):
     meta = payload.get("meta") or {}
 
     out_template = str(job_tmp_dir / "%(title).120B.%(ext)s")
-    cmd = ["yt-dlp", "--newline", "--no-playlist", "--no-warnings", "-o", out_template]
+    cmd = [
+        "yt-dlp",
+        "--newline",
+        "--no-playlist",
+        "--no-warnings",
+        "-N", "8",
+        "--http-chunk-size", "10M",
+        "-o", out_template,
+    ]
+    if shutil.which("aria2c"):
+        cmd += [
+            "--downloader", "http:aria2c",
+            "--downloader", "https:aria2c",
+            "--downloader-args", "aria2c:-x 16 -s 16 -k 1M --file-allocation=none --console-log-level=error",
+        ]
 
     if mode == "video":
         if height:
