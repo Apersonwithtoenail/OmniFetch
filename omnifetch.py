@@ -33,7 +33,7 @@ except Exception:
 # CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "3.2.2"
+APP_VERSION = "3.3"
 SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 IS_WINDOWS = SYSTEM_OS == "Windows"
 IS_MAC = SYSTEM_OS == "Darwin"
@@ -444,7 +444,7 @@ def open_app_window(url: str):
             r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         ):
             if exe and os.path.exists(exe):
-                subprocess.Popen([exe, f"--app={url}", "--window-size=740,860"])
+                subprocess.Popen([exe, f"--app={url}", "--window-size=1080,820"])
                 return
         webbrowser.open(url)
         return
@@ -453,7 +453,7 @@ def open_app_window(url: str):
         for app_name in ("Google Chrome", "Microsoft Edge", "Brave Browser"):
             app_path = f"/Applications/{app_name}.app"
             if os.path.exists(app_path):
-                subprocess.Popen(["open", "-na", app_name, "--args", f"--app={url}", "--window-size=740,860"], env=clean_subprocess_env())
+                subprocess.Popen(["open", "-na", app_name, "--args", f"--app={url}", "--window-size=1080,820"], env=clean_subprocess_env())
                 return
         webbrowser.open(url)
         return
@@ -463,7 +463,7 @@ def open_app_window(url: str):
         if exe:
             try:
                 subprocess.Popen(
-                    [exe, f"--app={url}", "--window-size=740,860", "--class=omnifetch"],
+                    [exe, f"--app={url}", "--window-size=1080,820", "--class=omnifetch"],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     start_new_session=True,
@@ -680,6 +680,24 @@ def inspect_url(url: str) -> dict:
             "lossless": ext in ("flac", "wav", "aiff") or "flac" in acodec or "pcm" in acodec,
         }
 
+    duration_sec = int(info.get("duration") or 0)
+
+    def _est_bytes(kbps: float) -> int:
+        if kbps and kbps > 0 and duration_sec > 0:
+            return int(kbps * 1000 / 8 * duration_sec)
+        return 0
+
+    if not best_audio.get("size") and best_audio.get("abr"):
+        best_audio["size"] = _est_bytes(best_audio["abr"])
+        best_audio["estimated"] = True
+    if native_m4a and not native_m4a.get("size") and native_m4a.get("abr"):
+        native_m4a["size"] = _est_bytes(native_m4a["abr"])
+        native_m4a["estimated"] = True
+
+    def _fmt_size(num_bytes: int, estimated: bool = False) -> str:
+        s = format_bytes(num_bytes)
+        return f"~{s}" if (s and estimated) else s
+
     audio_size = best_audio.get("size") or 0
     resolutions = []
     for h in sorted(video_by_height.keys(), reverse=True):
@@ -690,36 +708,51 @@ def inspect_url(url: str) -> dict:
             "2K" if h >= 1440 else
             f"{h}p"
         )
-        est_total = (v["size"] + audio_size) if v["size"] else 0
+        v_size = v["size"]
+        v_est = False
+        if not v_size and v.get("tbr"):
+            v_size = _est_bytes(v["tbr"])
+            v_est = True
+        est_total = (v_size + audio_size) if v_size else 0
         resolutions.append({
             "height": h,
             "label": label,
             "detail": f"{h}p" + (f" {v['fps']}fps" if v["fps"] > 35 else ""),
             "codec": v["vcodec"],
-            "sizeText": format_bytes(est_total),
+            "sizeText": _fmt_size(est_total, v_est or bool(best_audio.get("estimated"))),
         })
+
+    audio_sizes = {
+        "original": _fmt_size(best_audio["size"], bool(best_audio.get("estimated"))),
+        "m4a": _fmt_size(native_m4a["size"], bool(native_m4a.get("estimated"))) if native_m4a else _fmt_size(_est_bytes(192), True),
+        "mp3": _fmt_size(_est_bytes(260), True),
+        "flac": _fmt_size(_est_bytes(900), True),
+        "wav": _fmt_size(_est_bytes(1411), True),
+    }
 
     result = {
         "url": url,
         "title": info.get("title") or "Untitled Media",
         "uploader": info.get("uploader") or info.get("channel") or "Unknown",
         "duration": format_duration(info.get("duration")),
-        "durationSec": int(info.get("duration") or 0),
+        "durationSec": duration_sec,
         "thumbnail": info.get("thumbnail") or "",
         "extractor": info.get("extractor_key") or "Web",
         "meta": parse_clean_metadata(info),
         "resolutions": resolutions,
+        "audioSizes": audio_sizes,
         "nativeAudio": {
             "formatId": best_audio["formatId"],
             "codec": best_audio["codec"],
             "ext": best_audio["ext"],
             "abr": best_audio["abr"],
             "lossless": best_audio["lossless"],
-            "sizeText": format_bytes(best_audio["size"]),
+            "sizeText": audio_sizes["original"],
         },
         "nativeM4a": {
             "formatId": native_m4a["formatId"],
             "abr": native_m4a["abr"],
+            "sizeText": audio_sizes["m4a"],
         } if native_m4a else None,
     }
     with META_CACHE_LOCK:
@@ -765,7 +798,7 @@ def run_download_worker(task_id: str, payload: dict):
         cmd += [
             "--downloader", "http:aria2c",
             "--downloader", "https:aria2c",
-            "--downloader-args", "aria2c:-x 16 -s 16 -k 1M --file-allocation=none --console-log-level=error",
+            "--downloader-args", "aria2c:-x 16 -s 16 -k 1M --file-allocation=none --summary-interval=1 --console-log-level=warn",
         ]
 
     if mode == "video":
@@ -797,9 +830,12 @@ def run_download_worker(task_id: str, payload: dict):
     cmd.append(url)
     update_task(task_id, status="running", progress=5, stage="Starting yt-dlp...")
 
-    progress_re = re.compile(r"\[download\]\s+(\d+(?:\.\d+)?)%")
+    progress_re = re.compile(r"\[download\]\s+(\d+(?:\.\d+)?)%(?:\s+of\s+~?\s*([^\s]+))?")
     speed_re = re.compile(r"at\s+([^\s]+/s)")
     eta_re = re.compile(r"ETA\s+([0-9:]+)")
+    aria_re = re.compile(r"([0-9.]+[KMGT]?i?B/[0-9.]+[KMGT]?i?B)\((\d+)%\)")
+    aria_dl_re = re.compile(r"DL:([^\s\]]+)")
+    aria_eta_re = re.compile(r"ETA:([^\s\]]+)")
 
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=clean_subprocess_env())
@@ -813,15 +849,27 @@ def run_download_worker(task_id: str, payload: dict):
                 last_lines.pop(0)
 
             m_pct = progress_re.search(line)
+            m_aria = aria_re.search(line) if not m_pct else None
             if m_pct:
-                pct = min(92, int(float(m_pct.group(1)) * 0.92))
+                pct = min(92, max(5, int(float(m_pct.group(1)) * 0.92)))
+                size_str = m_pct.group(2)
                 m_spd = speed_re.search(line)
                 m_eta = eta_re.search(line)
-                stage = "Downloading"
+                stage = f"Downloading ({size_str})" if size_str else "Downloading"
                 if m_spd:
                     stage += f" • {m_spd.group(1)}"
                 if m_eta:
                     stage += f" • ETA {m_eta.group(1)}"
+                update_task(task_id, progress=pct, stage=stage)
+            elif m_aria:
+                pct = min(92, max(5, int(int(m_aria.group(2)) * 0.92)))
+                stage = f"Downloading {m_aria.group(1)}"
+                m_dl = aria_dl_re.search(line)
+                m_aeta = aria_eta_re.search(line)
+                if m_dl:
+                    stage += f" • {m_dl.group(1)}/s"
+                if m_aeta:
+                    stage += f" • ETA {m_aeta.group(1)}"
                 update_task(task_id, progress=pct, stage=stage)
             elif "[Merger]" in line or "[ExtractAudio]" in line or "[Metadata]" in line:
                 update_task(task_id, progress=95, stage="FFmpeg finishing file...")
@@ -950,7 +998,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
     html, body {
+      width: 100%;
       min-height: 100vh;
+      overflow-x: hidden;
       background: var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
@@ -966,12 +1016,80 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
 
     .app {
-      max-width: 660px;
+      width: 100%;
+      max-width: 680px;
       margin: 0 auto;
       display: flex;
       flex-direction: column;
       gap: 15px;
     }
+
+    .workspace {
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+      width: 100%;
+    }
+    .main-col, .side-col {
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+      min-width: 0;
+    }
+
+    @media (min-width: 1020px) {
+      .app { max-width: 1120px; }
+      .workspace {
+        display: grid;
+        grid-template-columns: minmax(0, 1.3fr) minmax(330px, 0.85fr);
+        align-items: start;
+        gap: 18px;
+      }
+      .side-col {
+        position: sticky;
+        top: 18px;
+      }
+    }
+
+    .opt-size {
+      font-size: 10.5px;
+      font-weight: 600;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      color: var(--accent-2);
+      margin-top: 2px;
+      opacity: 0.9;
+    }
+    .jobs-empty {
+      text-align: center;
+      padding: 26px 14px;
+      border-radius: 14px;
+      border: 1px dashed var(--border-hi);
+      background: rgba(255, 255, 255, 0.015);
+      color: var(--muted);
+      font-size: 12.5px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+    .jobs-empty svg { opacity: 0.55; }
+    .jobs-head-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .clear-done-btn {
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      color: var(--text-2);
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 7px;
+      cursor: pointer;
+      text-transform: none;
+    }
+    .clear-done-btn:hover { border-color: var(--border-hi); color: var(--text); }
 
     .topbar {
       display: flex;
@@ -1505,6 +1623,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <div id="install-toast" class="notice ok hidden"></div>
     <div id="dep-warning" class="notice err hidden"></div>
 
+    <div class="workspace">
+    <div class="main-col">
+
     <!-- URL BAR -->
     <form id="inspect-form">
       <div class="search-bar">
@@ -1625,14 +1746,30 @@ HTML_PAGE = r"""<!DOCTYPE html>
       </button>
     </section>
 
-    <!-- DOWNLOADS QUEUE -->
-    <section id="jobs-card" class="card hidden">
-      <div class="section-label">
-        <span>Downloads</span>
-        <span id="jobs-folder-sub" style="text-transform:none;font-family:ui-monospace,monospace;">~/Downloads/OmniFetch</span>
-      </div>
-      <div id="jobs-list" class="jobs-list"></div>
-    </section>
+    </div><!-- /.main-col -->
+
+    <!-- DOWNLOADS QUEUE (ALWAYS VISIBLE) -->
+    <aside class="side-col">
+      <section id="jobs-card" class="card">
+        <div class="section-label">
+          <span id="jobs-title">Downloads</span>
+          <div class="jobs-head-right">
+            <span id="jobs-folder-sub" style="text-transform:none;font-family:ui-monospace,monospace;">~/Downloads/OmniFetch</span>
+            <button id="btn-clear-done" type="button" class="clear-done-btn hidden">Clear</button>
+          </div>
+        </div>
+        <div id="jobs-list" class="jobs-list">
+          <div class="jobs-empty">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/>
+            </svg>
+            <span>No downloads yet — fetch a link and pick a format to start.</span>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    </div><!-- /.workspace -->
 
   </div>
 
@@ -1732,6 +1869,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       const grid = document.getElementById('audio-grid');
       const native = state.media.nativeAudio;
       const nativeM4a = state.media.nativeM4a;
+      const sizes = state.media.audioSizes || {};
       grid.innerHTML = AUDIO_OPTIONS.map(o => {
         let sub = o.sub;
         if (o.id === 'original') {
@@ -1739,9 +1877,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
         } else if (o.id === 'm4a' && nativeM4a) {
           sub = `Native ${nativeM4a.abr ? nativeM4a.abr + 'k' : 'M4A'}`;
         }
+        const sz = sizes[o.id] || '';
         return `<button type="button" data-af="${o.id}" class="opt ${state.audioFormat === o.id ? 'active' : ''}">
           <span class="opt-title">${o.title}</span>
           <span class="opt-sub">${sub}</span>
+          ${sz ? `<span class="opt-size">${sz}</span>` : ''}
         </button>`;
       }).join('');
 
@@ -1789,7 +1929,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
         grid.innerHTML = list.map(r => `
           <button type="button" data-vh="${r.height}" class="opt ${state.videoHeight === r.height ? 'active' : ''}">
             <span class="opt-title">${r.label}</span>
-            <span class="opt-sub">${r.detail}${r.sizeText ? ' · ' + r.sizeText : ''}</span>
+            <span class="opt-sub">${r.detail}</span>
+            ${r.sizeText ? `<span class="opt-size">${r.sizeText}</span>` : ''}
           </button>
         `).join('');
         grid.querySelectorAll('[data-vh]').forEach(btn => {
@@ -1824,13 +1965,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
         const formatLbl = state.audioFormat === 'original'
           ? `Original ${state.media.nativeAudio.ext.toUpperCase()}`
           : state.audioFormat.toUpperCase();
-        lbl.textContent = `Download Audio · ${formatLbl}`;
+        const sz = (state.media.audioSizes || {})[state.audioFormat] || '';
+        lbl.textContent = `Download Audio · ${formatLbl}${sz ? ' · ' + sz : ''}`;
         btn.disabled = false;
       } else {
-        const hasVid = (state.media.resolutions || []).length > 0;
+        const list = state.media.resolutions || [];
+        const hasVid = list.length > 0;
         btn.disabled = !hasVid;
+        const sel = list.find(r => r.height === state.videoHeight) || list[0];
+        const sz = sel && sel.sizeText ? ' · ' + sel.sizeText : '';
         lbl.textContent = hasVid
-          ? `Download Video · ${state.videoHeight}p ${state.videoContainer.toUpperCase()}`
+          ? `Download Video · ${state.videoHeight}p ${state.videoContainer.toUpperCase()}${sz}`
           : 'No Video Track';
       }
     }
@@ -1906,13 +2051,25 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
 
     function renderJobs() {
-      const card = document.getElementById('jobs-card');
       const list = document.getElementById('jobs-list');
+      const titleEl = document.getElementById('jobs-title');
+      const clearBtn = document.getElementById('btn-clear-done');
+      const doneCount = state.jobs.filter(j => j.status === 'done' || j.status === 'error').length;
+      if (titleEl) {
+        titleEl.textContent = state.jobs.length > 0 ? `Downloads (${state.jobs.length})` : 'Downloads';
+      }
+      if (clearBtn) {
+        clearBtn.classList.toggle('hidden', doneCount === 0);
+      }
       if (state.jobs.length === 0) {
-        card.classList.add('hidden');
+        list.innerHTML = `<div class="jobs-empty">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/>
+          </svg>
+          <span>No downloads yet — fetch a link and pick a format to start.</span>
+        </div>`;
         return;
       }
-      card.classList.remove('hidden');
       list.innerHTML = state.jobs.map(j => {
         const displayName = escapeHtml(j.filename || j.title);
         const dlName = escapeHtml(j.filename || 'download');
@@ -1987,6 +2144,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     ['chk-tags', 'chk-lyrics', 'chk-lrc'].forEach(id => {
       document.getElementById(id).addEventListener('change', syncTogglePills);
+    });
+
+    document.getElementById('btn-clear-done').addEventListener('click', () => {
+      state.jobs = state.jobs.filter(j => j.status !== 'done' && j.status !== 'error');
+      renderJobs();
     });
 
     document.getElementById('btn-toggle-tags').addEventListener('click', () => {
@@ -2155,6 +2317,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
         };
         state.jobs.unshift(job);
         renderJobs();
+        if (window.innerWidth < 1020) {
+          document.getElementById('jobs-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
         pollJob(job);
       } catch (err) {
         const errBox = document.getElementById('inspect-error');
