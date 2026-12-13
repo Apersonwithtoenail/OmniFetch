@@ -16,6 +16,7 @@
 
 ## Highlights
 
+- **Built-in Media Player & Synced Lyrics** — Play all downloaded audio & video files from `~/Downloads/OmniFetch` with embedded album cover art, live scrolling `.lrc` lyrics (click any line to seek), shuffle/repeat, playback speed, keyboard shortcuts, and a floating mini now-playing bar.
 - **Built-in Song & Video Search** — Type any song name or artist directly (no link needed!) and OmniFetch automatically ranks official `- Topic` masters and Official Audio uploads first while filtering out slowed/reverb/remix spam.
 - **1,000+ Supported Sites** — Powered by [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) and `FFmpeg` (YouTube, YouTube Music, SoundCloud, Bandcamp, Instagram, Vimeo, and more).
 - **Real Streams Only** — Inspects actual available video resolutions (up to 4K/8K) and native audio codecs/bitrates before downloading.

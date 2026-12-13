@@ -33,7 +33,7 @@ except Exception:
 # CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "3.4"
+APP_VERSION = "3.5"
 SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 IS_WINDOWS = SYSTEM_OS == "Windows"
 IS_MAC = SYSTEM_OS == "Darwin"
@@ -1784,6 +1784,301 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     .back-results-btn:hover { border-color: var(--border-hi); color: var(--text); }
 
+    /* MEDIA PLAYER VIEW */
+    .player-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      width: 100%;
+    }
+    @media (min-width: 1020px) {
+      .player-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.25fr) minmax(320px, 0.9fr);
+        align-items: start;
+        gap: 18px;
+      }
+    }
+    .np-stage {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .np-top {
+      display: flex;
+      gap: 16px;
+      align-items: center;
+    }
+    .np-art {
+      width: 124px;
+      height: 124px;
+      border-radius: 16px;
+      overflow: hidden;
+      flex-shrink: 0;
+      background: linear-gradient(145deg, #1b2421, #12121a);
+      border: 1px solid var(--border-hi);
+      display: grid;
+      place-items: center;
+      color: var(--accent-2);
+      box-shadow: 0 14px 32px -12px rgba(0, 0, 0, 0.75);
+    }
+    .np-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .np-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+    .np-title { font-size: 18px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.25; }
+    .np-artist { font-size: 13px; color: var(--text-2); }
+    .np-meta-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+    .np-video-wrap {
+      width: 100%;
+      border-radius: 14px;
+      overflow: hidden;
+      background: #000;
+      border: 1px solid var(--border-hi);
+    }
+    .np-video-wrap video {
+      width: 100%;
+      max-height: 440px;
+      display: block;
+      background: #000;
+    }
+    .seek-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .seek-range {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+      height: 6px;
+    }
+    .seek-times {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      color: var(--muted);
+    }
+    .transport {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .transport-main {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .t-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      color: var(--text-2);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .t-btn:hover { border-color: var(--border-hi); color: var(--text); }
+    .t-btn.active { color: var(--accent-2); border-color: var(--accent-border); background: var(--accent-soft); }
+    .t-btn.play {
+      width: 46px;
+      height: 46px;
+      border-radius: 50%;
+      border: none;
+      background: var(--accent);
+      color: #04130d;
+      box-shadow: 0 6px 22px -6px rgba(16, 185, 129, 0.7);
+    }
+    .t-btn.play:hover { filter: brightness(1.08); transform: scale(1.03); }
+    .transport-extra {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .vol-range { width: 82px; accent-color: var(--accent); cursor: pointer; }
+    .speed-btn {
+      height: 30px;
+      padding: 0 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      color: var(--text-2);
+      font-size: 11px;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      cursor: pointer;
+    }
+    .speed-btn:hover { border-color: var(--border-hi); color: var(--text); }
+
+    .lyrics-box {
+      max-height: 220px;
+      overflow-y: auto;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: #0e0e15;
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      scroll-behavior: smooth;
+    }
+    .lyric-line {
+      font-size: 13px;
+      color: var(--muted);
+      cursor: pointer;
+      transition: color 0.18s ease, transform 0.18s ease;
+      line-height: 1.45;
+    }
+    .lyric-line:hover { color: var(--text-2); }
+    .lyric-line.active {
+      color: var(--accent-2);
+      font-weight: 700;
+      font-size: 14px;
+    }
+    .lyrics-plain {
+      white-space: pre-wrap;
+      font-size: 12.5px;
+      color: var(--text-2);
+      line-height: 1.55;
+    }
+
+    .lib-controls {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .lib-filter-pills { display: flex; gap: 5px; }
+    .lib-pill {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      color: var(--text-2);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .lib-pill.active { color: var(--accent-2); border-color: var(--accent-border); background: var(--accent-soft); }
+    .lib-search {
+      flex: 1;
+      min-width: 120px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0e0e14;
+      color: var(--text);
+      font-size: 12px;
+      outline: none;
+    }
+    .lib-search:focus { border-color: var(--accent-border); }
+    .lib-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      max-height: 520px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .lib-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      cursor: pointer;
+      transition: all 0.14s ease;
+      text-align: left;
+      width: 100%;
+      color: var(--text);
+    }
+    .lib-item:hover { border-color: var(--border-hi); background: var(--card-hover); }
+    .lib-item.playing { border-color: var(--accent-border); background: var(--accent-soft); }
+    .lib-thumb {
+      width: 40px;
+      height: 40px;
+      border-radius: 9px;
+      overflow: hidden;
+      flex-shrink: 0;
+      background: #0d0d13;
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      color: var(--accent-2);
+    }
+    .lib-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .lib-meta { flex: 1; min-width: 0; }
+    .lib-title {
+      font-size: 12.5px;
+      font-weight: 650;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .lib-sub {
+      font-size: 11px;
+      color: var(--text-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .lib-badge {
+      font-size: 10px;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      color: var(--text-2);
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    /* FLOATING MINI NOW-PLAYING BAR */
+    .mini-bar {
+      position: fixed;
+      left: 50%;
+      bottom: 14px;
+      transform: translateX(-50%);
+      width: min(640px, calc(100vw - 24px));
+      background: rgba(19, 19, 26, 0.94);
+      backdrop-filter: blur(16px);
+      border: 1px solid var(--accent-border);
+      border-radius: 16px;
+      padding: 9px 12px;
+      box-shadow: 0 20px 50px -15px rgba(0, 0, 0, 0.9);
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      z-index: 90;
+    }
+    .mini-bar-art {
+      width: 38px;
+      height: 38px;
+      border-radius: 9px;
+      overflow: hidden;
+      flex-shrink: 0;
+      background: #0e0e14;
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      color: var(--accent-2);
+      cursor: pointer;
+    }
+    .mini-bar-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .mini-bar-info { flex: 1; min-width: 0; cursor: pointer; }
+    .mini-bar-title { font-size: 12.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mini-bar-sub { font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mini-bar-btns { display: flex; align-items: center; gap: 6px; }
+
     .hidden { display: none !important; }
 
     @media (max-width: 540px) {
@@ -1810,6 +2105,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
       </div>
 
       <div class="top-actions">
+        <button id="btn-view-player" type="button" class="chip-btn" title="Open Built-in Media Player">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="5 3 19 12 5 21 5 3"/>
+          </svg>
+          <span id="btn-player-label">Player</span>
+        </button>
         <button id="btn-devices" type="button" class="chip-btn" title="Use on Android, iOS, Mac & Windows">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="7" y="2" width="10" height="20" rx="2"/><path d="M12 18h.01"/>
@@ -1834,7 +2135,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <div id="install-toast" class="notice ok hidden"></div>
     <div id="dep-warning" class="notice err hidden"></div>
 
-    <div class="workspace">
+    <div id="downloader-view" class="workspace">
     <div class="main-col">
 
     <!-- URL BAR -->
@@ -1991,6 +2292,120 @@ HTML_PAGE = r"""<!DOCTYPE html>
     </aside>
 
     </div><!-- /.workspace -->
+
+    <!-- BUILT-IN MEDIA PLAYER VIEW -->
+    <section id="player-view" class="player-grid hidden">
+      <div class="card np-stage">
+        <div id="np-glow" class="hero-glow"></div>
+
+        <div class="section-label">
+          <span>Now Playing</span>
+          <button id="btn-back-downloader" type="button" class="clear-done-btn">&larr; Downloader</button>
+        </div>
+
+        <div id="np-video-wrap" class="np-video-wrap hidden">
+          <video id="video-player" controls playsinline></video>
+        </div>
+
+        <div id="np-audio-stage" class="np-top">
+          <div id="np-art" class="np-art">
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
+            </svg>
+          </div>
+          <div class="np-info">
+            <div id="np-title" class="np-title">Select a track or video</div>
+            <div id="np-artist" class="np-artist">Your ~/Downloads/OmniFetch library</div>
+            <div id="np-meta-row" class="np-meta-row"></div>
+          </div>
+        </div>
+
+        <audio id="audio-player" preload="metadata"></audio>
+
+        <div id="np-audio-controls" class="seek-wrap">
+          <input id="seek-bar" class="seek-range" type="range" min="0" max="100" step="0.1" value="0" />
+          <div class="seek-times">
+            <span id="time-cur">00:00</span>
+            <span id="time-dur">00:00</span>
+          </div>
+        </div>
+
+        <div class="transport">
+          <div class="transport-main">
+            <button id="btn-shuffle" type="button" class="t-btn" title="Shuffle">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/>
+              </svg>
+            </button>
+            <button id="btn-prev" type="button" class="t-btn" title="Previous">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/>
+              </svg>
+            </button>
+            <button id="btn-play" type="button" class="t-btn play" title="Play / Pause (Space)">
+              <svg id="icon-play" width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <svg id="icon-pause" class="hidden" width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            </button>
+            <button id="btn-next" type="button" class="t-btn" title="Next">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/>
+              </svg>
+            </button>
+            <button id="btn-repeat" type="button" class="t-btn" title="Repeat: Off">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="transport-extra">
+            <button id="btn-speed" type="button" class="speed-btn" title="Playback Speed">1.0x</button>
+            <input id="vol-bar" class="vol-range" type="range" min="0" max="1" step="0.02" value="1" title="Volume" />
+          </div>
+        </div>
+
+        <div id="lyrics-section" class="hidden">
+          <div class="section-label" style="margin-bottom:8px;">
+            <span>Lyrics</span>
+            <span id="lyrics-mode-label">Synced</span>
+          </div>
+          <div id="lyrics-box" class="lyrics-box"></div>
+        </div>
+      </div>
+
+      <!-- LIBRARY PLAYLIST -->
+      <aside class="card">
+        <div class="section-label">
+          <span id="lib-heading">Library</span>
+          <button id="btn-refresh-lib" type="button" class="clear-done-btn">Refresh</button>
+        </div>
+        <div class="lib-controls">
+          <div class="lib-filter-pills">
+            <button type="button" class="lib-pill active" data-lf="all">All</button>
+            <button type="button" class="lib-pill" data-lf="audio">Audio</button>
+            <button type="button" class="lib-pill" data-lf="video">Video</button>
+          </div>
+          <input id="lib-search" class="lib-search" type="text" placeholder="Filter library..." />
+        </div>
+        <div id="lib-list" class="lib-list"></div>
+      </aside>
+    </section>
+
+    <!-- FLOATING MINI NOW-PLAYING BAR (visible in Downloader while playing) -->
+    <div id="mini-bar" class="mini-bar hidden">
+      <div id="mini-art" class="mini-bar-art">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+      </div>
+      <div id="mini-info" class="mini-bar-info">
+        <div id="mini-title" class="mini-bar-title">Not playing</div>
+        <div id="mini-sub" class="mini-bar-sub">OmniFetch Player</div>
+      </div>
+      <div class="mini-bar-btns">
+        <button id="mini-prev" type="button" class="t-btn" style="width:32px;height:32px;" title="Previous">&laquo;</button>
+        <button id="mini-play" type="button" class="t-btn play" style="width:36px;height:36px;" title="Play / Pause">&#9654;</button>
+        <button id="mini-next" type="button" class="t-btn" style="width:32px;height:32px;" title="Next">&raquo;</button>
+      </div>
+    </div>
 
   </div>
 
@@ -2295,9 +2710,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
         const displayName = escapeHtml(j.filename || j.title);
         const dlName = escapeHtml(j.filename || 'download');
         const safeStage = escapeHtml(j.stage);
+        const playBtn = j.filename
+          ? `<button type="button" class="job-btn accent" onclick="playLibraryByName('${encodeURIComponent(j.filename)}')">Play</button>`
+          : '';
         const folderBtn = state.isMobile
           ? ''
-          : `<button type="button" class="job-btn accent" onclick="openFolder('${j.id}')">Open Folder</button>`;
+          : `<button type="button" class="job-btn" onclick="openFolder('${j.id}')">Open Folder</button>`;
         const saveLabel = state.isMobile ? 'Save to Phone' : 'Save Copy';
         return `
         <div class="job">
@@ -2305,7 +2723,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <span class="job-name">${displayName}</span>
             <div class="job-actions">
               ${j.status === 'done'
-                ? `${folderBtn}<a class="job-btn ${state.isMobile ? 'accent' : ''}" href="/api/file/${j.id}" download="${dlName}">${saveLabel}</a>`
+                ? `${playBtn}${folderBtn}<a class="job-btn ${state.isMobile ? 'accent' : ''}" href="/api/file/${j.id}" download="${dlName}">${saveLabel}</a>`
                 : `<span class="job-pct">${j.progress}%</span>`}
             </div>
           </div>
@@ -2346,6 +2764,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
           renderJobs();
           if (data.status === 'done' || data.status === 'error') {
             clearInterval(timer);
+            if (data.status === 'done') {
+              loadLibrary();
+            }
             // On mobile / remote devices, automatically push the file to the device Downloads!
             if (data.status === 'done' && state.isMobile && !job.autoDownloaded) {
               job.autoDownloaded = true;
@@ -2657,11 +3078,548 @@ HTML_PAGE = r"""<!DOCTYPE html>
       }
     })();
 
+    // =========================================================================
+    // BUILT-IN MEDIA PLAYER & LOCAL LIBRARY
+    // =========================================================================
+    const playerState = {
+      view: 'downloader', // 'downloader' | 'player'
+      library: [],
+      filter: 'all',
+      query: '',
+      currentIdx: -1,
+      currentItem: null,
+      shuffle: false,
+      repeat: 'off', // 'off' | 'all' | 'one'
+      speeds: [1.0, 1.25, 1.5, 2.0, 0.75],
+      speedIdx: 0,
+      syncedLyrics: [],
+      activeLyricIdx: -1,
+    };
+
+    const audioEl = document.getElementById('audio-player');
+    const videoEl = document.getElementById('video-player');
+    const seekBar = document.getElementById('seek-bar');
+    const volBar = document.getElementById('vol-bar');
+
+    function fmtTime(sec) {
+      if (!sec || !isFinite(sec)) return '00:00';
+      const s = Math.floor(sec);
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+    }
+
+    function activeMediaEl() {
+      return (playerState.currentItem && playerState.currentItem.kind === 'video') ? videoEl : audioEl;
+    }
+
+    function setAppView(view) {
+      playerState.view = view;
+      const isPlayer = view === 'player';
+      document.getElementById('downloader-view').classList.toggle('hidden', isPlayer);
+      document.getElementById('player-view').classList.toggle('hidden', !isPlayer);
+      document.getElementById('btn-view-player').classList.toggle('ok', isPlayer);
+      syncMiniBar();
+      if (isPlayer) loadLibrary();
+    }
+
+    function syncMiniBar() {
+      const bar = document.getElementById('mini-bar');
+      const show = playerState.view === 'downloader' && !!playerState.currentItem;
+      bar.classList.toggle('hidden', !show);
+      if (!show) return;
+      const item = playerState.currentItem;
+      document.getElementById('mini-title').textContent = item.title;
+      document.getElementById('mini-sub').textContent = `${item.artist} · ${item.ext}`;
+      const artEl = document.getElementById('mini-art');
+      artEl.innerHTML = item.coverUrl
+        ? `<img src="${item.coverUrl}" alt="" />`
+        : `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`;
+      const el = activeMediaEl();
+      document.getElementById('mini-play').innerHTML = el.paused ? '&#9654;' : '&#10074;&#10074;';
+    }
+
+    function syncPlayIcons() {
+      const el = activeMediaEl();
+      const paused = el.paused;
+      document.getElementById('icon-play').classList.toggle('hidden', !paused);
+      document.getElementById('icon-pause').classList.toggle('hidden', paused);
+      syncMiniBar();
+    }
+
+    function getFilteredLibrary() {
+      const q = playerState.query.trim().toLowerCase();
+      return playerState.library.filter(item => {
+        if (playerState.filter !== 'all' && item.kind !== playerState.filter) return false;
+        if (q && !item.title.toLowerCase().includes(q) && !item.artist.toLowerCase().includes(q) && !item.filename.toLowerCase().includes(q)) return false;
+        return true;
+      });
+    }
+
+    function renderLibrary() {
+      const list = document.getElementById('lib-list');
+      const lbl = document.getElementById('btn-player-label');
+      const head = document.getElementById('lib-heading');
+      const total = playerState.library.length;
+      lbl.textContent = total > 0 ? `Player (${total})` : 'Player';
+      head.textContent = `Library (${total})`;
+
+      const items = getFilteredLibrary();
+      if (items.length === 0) {
+        list.innerHTML = `<div class="jobs-empty"><span>${total === 0 ? 'No downloaded files yet in ~/Downloads/OmniFetch.' : 'No matching files in library.'}</span></div>`;
+        return;
+      }
+
+      const curName = playerState.currentItem ? playerState.currentItem.filename : '';
+      list.innerHTML = items.map(item => {
+        const isPlaying = item.filename === curName;
+        const icon = item.kind === 'video'
+          ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9" fill="currentColor"/></svg>'
+          : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
+        return `
+          <button type="button" class="lib-item ${isPlaying ? 'playing' : ''}" data-fname="${encodeURIComponent(item.filename)}">
+            <div class="lib-thumb">${item.coverUrl ? `<img src="${item.coverUrl}" alt="" loading="lazy" />` : icon}</div>
+            <div class="lib-meta">
+              <div class="lib-title">${escapeHtml(item.title)}</div>
+              <div class="lib-sub">${escapeHtml(item.artist)}${item.sizeText ? ' · ' + item.sizeText : ''}</div>
+            </div>
+            <span class="lib-badge">${isPlaying ? 'PLAYING' : escapeHtml(item.ext)}</span>
+          </button>`;
+      }).join('');
+
+      list.querySelectorAll('[data-fname]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const fname = decodeURIComponent(btn.dataset.fname);
+          const idx = playerState.library.findIndex(x => x.filename === fname);
+          if (idx >= 0) playLibraryIndex(idx);
+        });
+      });
+    }
+
+    async function loadLibrary() {
+      try {
+        const res = await fetch('/api/library');
+        const data = await res.json();
+        playerState.library = data.items || [];
+        renderLibrary();
+      } catch (e) {}
+    }
+
+    function parseLrc(lrcText) {
+      const lines = [];
+      const re = /\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)/;
+      for (const raw of (lrcText || '').split(/\r?\n/)) {
+        const m = raw.match(re);
+        if (m) {
+          const t = parseInt(m[1], 10) * 60 + parseFloat(m[2]);
+          const txt = m[3].trim();
+          if (txt) lines.push({ time: t, text: txt });
+        }
+      }
+      return lines.sort((a, b) => a.time - b.time);
+    }
+
+    async function loadTrackLyrics(item) {
+      const sec = document.getElementById('lyrics-section');
+      const box = document.getElementById('lyrics-box');
+      const modeLbl = document.getElementById('lyrics-mode-label');
+      playerState.syncedLyrics = [];
+      playerState.activeLyricIdx = -1;
+      sec.classList.add('hidden');
+      box.innerHTML = '';
+      if (!item || item.kind === 'video') return;
+      try {
+        const res = await fetch(item.lyricsUrl);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.synced) {
+          const parsed = parseLrc(data.synced);
+          if (parsed.length > 0) {
+            playerState.syncedLyrics = parsed;
+            modeLbl.textContent = 'Synced · click line to seek';
+            box.innerHTML = parsed.map((l, i) => `<div class="lyric-line" data-lidx="${i}">${escapeHtml(l.text)}</div>`).join('');
+            box.querySelectorAll('[data-lidx]').forEach(el => {
+              el.addEventListener('click', () => {
+                const line = playerState.syncedLyrics[Number(el.dataset.lidx)];
+                if (line) {
+                  audioEl.currentTime = line.time;
+                  if (audioEl.paused) audioEl.play().catch(() => {});
+                }
+              });
+            });
+            sec.classList.remove('hidden');
+            return;
+          }
+        }
+        if (data.plain) {
+          modeLbl.textContent = 'Plain';
+          box.innerHTML = `<div class="lyrics-plain">${escapeHtml(data.plain)}</div>`;
+          sec.classList.remove('hidden');
+        }
+      } catch (e) {}
+    }
+
+    function syncLyricsHighlight(currentTime) {
+      const lines = playerState.syncedLyrics;
+      if (!lines.length) return;
+      let idx = -1;
+      for (let i = 0; i < lines.length; i++) {
+        if (currentTime >= lines[i].time - 0.15) idx = i;
+        else break;
+      }
+      if (idx !== playerState.activeLyricIdx) {
+        playerState.activeLyricIdx = idx;
+        const box = document.getElementById('lyrics-box');
+        box.querySelectorAll('.lyric-line').forEach((el, i) => {
+          el.classList.toggle('active', i === idx);
+          if (i === idx) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      }
+    }
+
+    function playLibraryIndex(idx) {
+      if (idx < 0 || idx >= playerState.library.length) return;
+      const item = playerState.library[idx];
+      playerState.currentIdx = idx;
+      playerState.currentItem = item;
+
+      // Stop both players first
+      audioEl.pause();
+      videoEl.pause();
+
+      const isVideo = item.kind === 'video';
+      document.getElementById('np-video-wrap').classList.toggle('hidden', !isVideo);
+      document.getElementById('np-audio-stage').classList.toggle('hidden', isVideo);
+      document.getElementById('np-audio-controls').classList.toggle('hidden', isVideo);
+
+      document.getElementById('np-title').textContent = item.title;
+      document.getElementById('np-artist').textContent = item.artist;
+      document.getElementById('np-meta-row').innerHTML = `
+        <span class="badge">${escapeHtml(item.ext)}</span>
+        ${item.sizeText ? `<span class="badge">${escapeHtml(item.sizeText)}</span>` : ''}
+        ${item.hasLyrics ? `<span class="badge lossless">SYNCED LYRICS</span>` : ''}
+      `;
+
+      const glow = document.getElementById('np-glow');
+      const art = document.getElementById('np-art');
+      if (item.coverUrl) {
+        art.innerHTML = `<img src="${item.coverUrl}" alt="" />`;
+        glow.style.backgroundImage = `url("${item.coverUrl}")`;
+      } else {
+        art.innerHTML = `<svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`;
+        glow.style.backgroundImage = 'none';
+      }
+
+      const speed = playerState.speeds[playerState.speedIdx];
+      if (isVideo) {
+        videoEl.src = item.streamUrl;
+        videoEl.volume = parseFloat(volBar.value);
+        videoEl.playbackRate = speed;
+        videoEl.play().catch(() => {});
+      } else {
+        audioEl.src = item.streamUrl;
+        audioEl.volume = parseFloat(volBar.value);
+        audioEl.playbackRate = speed;
+        audioEl.play().catch(() => {});
+      }
+
+      loadTrackLyrics(item);
+      renderLibrary();
+      syncPlayIcons();
+    }
+
+    async function playLibraryByName(encName) {
+      const fname = decodeURIComponent(encName);
+      await loadLibrary();
+      const idx = playerState.library.findIndex(x => x.filename === fname);
+      setAppView('player');
+      if (idx >= 0) playLibraryIndex(idx);
+    }
+
+    function playNext(auto = false) {
+      const len = playerState.library.length;
+      if (!len) return;
+      if (auto && playerState.repeat === 'one') {
+        const el = activeMediaEl();
+        el.currentTime = 0;
+        el.play().catch(() => {});
+        return;
+      }
+      if (playerState.shuffle && len > 1) {
+        let next = playerState.currentIdx;
+        while (next === playerState.currentIdx) next = Math.floor(Math.random() * len);
+        playLibraryIndex(next);
+        return;
+      }
+      const next = playerState.currentIdx + 1;
+      if (next < len) {
+        playLibraryIndex(next);
+      } else if (playerState.repeat === 'all' || !auto) {
+        playLibraryIndex(0);
+      }
+    }
+
+    function playPrev() {
+      const el = activeMediaEl();
+      if (el.currentTime > 3) {
+        el.currentTime = 0;
+        return;
+      }
+      const len = playerState.library.length;
+      if (!len) return;
+      const prev = playerState.currentIdx > 0 ? playerState.currentIdx - 1 : len - 1;
+      playLibraryIndex(prev);
+    }
+
+    function togglePlayPause() {
+      if (!playerState.currentItem) {
+        if (playerState.library.length > 0) playLibraryIndex(0);
+        return;
+      }
+      const el = activeMediaEl();
+      if (el.paused) el.play().catch(() => {});
+      else el.pause();
+    }
+
+    audioEl.addEventListener('timeupdate', () => {
+      if (!isFinite(audioEl.duration)) return;
+      seekBar.value = (audioEl.currentTime / audioEl.duration) * 100;
+      document.getElementById('time-cur').textContent = fmtTime(audioEl.currentTime);
+      document.getElementById('time-dur').textContent = fmtTime(audioEl.duration);
+      syncLyricsHighlight(audioEl.currentTime);
+    });
+    audioEl.addEventListener('play', syncPlayIcons);
+    audioEl.addEventListener('pause', syncPlayIcons);
+    audioEl.addEventListener('ended', () => playNext(true));
+
+    videoEl.addEventListener('play', syncPlayIcons);
+    videoEl.addEventListener('pause', syncPlayIcons);
+    videoEl.addEventListener('ended', () => playNext(true));
+
+    seekBar.addEventListener('input', () => {
+      if (isFinite(audioEl.duration)) {
+        audioEl.currentTime = (parseFloat(seekBar.value) / 100) * audioEl.duration;
+      }
+    });
+    volBar.addEventListener('input', () => {
+      const v = parseFloat(volBar.value);
+      audioEl.volume = v;
+      videoEl.volume = v;
+    });
+
+    document.getElementById('btn-play').addEventListener('click', togglePlayPause);
+    document.getElementById('btn-next').addEventListener('click', () => playNext(false));
+    document.getElementById('btn-prev').addEventListener('click', playPrev);
+    document.getElementById('btn-shuffle').addEventListener('click', () => {
+      playerState.shuffle = !playerState.shuffle;
+      document.getElementById('btn-shuffle').classList.toggle('active', playerState.shuffle);
+    });
+    document.getElementById('btn-repeat').addEventListener('click', () => {
+      const order = ['off', 'all', 'one'];
+      playerState.repeat = order[(order.indexOf(playerState.repeat) + 1) % order.length];
+      const btn = document.getElementById('btn-repeat');
+      btn.classList.toggle('active', playerState.repeat !== 'off');
+      btn.title = `Repeat: ${playerState.repeat.toUpperCase()}`;
+    });
+    document.getElementById('btn-speed').addEventListener('click', () => {
+      playerState.speedIdx = (playerState.speedIdx + 1) % playerState.speeds.length;
+      const spd = playerState.speeds[playerState.speedIdx];
+      audioEl.playbackRate = spd;
+      videoEl.playbackRate = spd;
+      document.getElementById('btn-speed').textContent = `${spd.toFixed(2).replace(/\.00$/, '.0')}x`;
+    });
+
+    document.getElementById('btn-view-player').addEventListener('click', () => {
+      setAppView(playerState.view === 'player' ? 'downloader' : 'player');
+    });
+    document.getElementById('btn-back-downloader').addEventListener('click', () => setAppView('downloader'));
+    document.getElementById('btn-refresh-lib').addEventListener('click', loadLibrary);
+
+    document.querySelectorAll('[data-lf]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        playerState.filter = btn.dataset.lf;
+        document.querySelectorAll('[data-lf]').forEach(b => b.classList.toggle('active', b === btn));
+        renderLibrary();
+      });
+    });
+    document.getElementById('lib-search').addEventListener('input', (e) => {
+      playerState.query = e.target.value;
+      renderLibrary();
+    });
+
+    document.getElementById('mini-art').addEventListener('click', () => setAppView('player'));
+    document.getElementById('mini-info').addEventListener('click', () => setAppView('player'));
+    document.getElementById('mini-play').addEventListener('click', togglePlayPause);
+    document.getElementById('mini-prev').addEventListener('click', playPrev);
+    document.getElementById('mini-next').addEventListener('click', () => playNext(false));
+
+    document.addEventListener('keydown', (e) => {
+      if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+      if (!playerState.currentItem) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlayPause();
+      } else if (e.code === 'ArrowRight') {
+        const el = activeMediaEl();
+        if (isFinite(el.duration)) el.currentTime = Math.min(el.duration, el.currentTime + 5);
+      } else if (e.code === 'ArrowLeft') {
+        const el = activeMediaEl();
+        el.currentTime = Math.max(0, el.currentTime - 5);
+      }
+    });
+
     checkHealth();
+    loadLibrary();
   </script>
 </body>
 </html>
 """
+
+
+# =============================================================================
+# LOCAL MEDIA LIBRARY (FOR BUILT-IN MEDIA PLAYER)
+# =============================================================================
+
+AUDIO_EXTS = {".mp3", ".m4a", ".flac", ".wav", ".opus", ".ogg", ".aac", ".webm"}
+VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".m4v"}
+MEDIA_EXTS = AUDIO_EXTS | VIDEO_EXTS
+
+
+def resolve_library_file(raw_name: str) -> Path | None:
+    """Safely resolve a filename inside DOWNLOAD_DIR with path-traversal protection."""
+    decoded = urllib.parse.unquote(raw_name or "").strip()
+    if not decoded or "/" in decoded or "\\" in decoded or decoded in (".", ".."):
+        return None
+    try:
+        base = DOWNLOAD_DIR.resolve()
+        candidate = (base / decoded).resolve()
+        if candidate.parent != base or not candidate.is_file():
+            return None
+        return candidate
+    except Exception:
+        return None
+
+
+def extract_media_meta(fpath: Path, want_cover: bool = False, want_lyrics: bool = False) -> tuple[dict, bytes | None, str]:
+    """Read title, artist, album, embedded cover bytes, and embedded lyrics via mutagen."""
+    meta = {"title": fpath.stem, "artist": "", "album": "", "hasCover": False}
+    cover_bytes = None
+    embedded_lyrics = ""
+    ext = fpath.suffix.lower()
+    if not HAS_MUTAGEN:
+        return meta, cover_bytes, embedded_lyrics
+
+    try:
+        if ext == ".mp3":
+            audio = MP3(str(fpath))
+            tags = audio.tags
+            if tags:
+                if "TIT2" in tags and tags["TIT2"].text:
+                    meta["title"] = str(tags["TIT2"].text[0])
+                if "TPE1" in tags and tags["TPE1"].text:
+                    meta["artist"] = str(tags["TPE1"].text[0])
+                if "TALB" in tags and tags["TALB"].text:
+                    meta["album"] = str(tags["TALB"].text[0])
+                apics = tags.getall("APIC")
+                if apics:
+                    meta["hasCover"] = True
+                    if want_cover:
+                        cover_bytes = bytes(apics[0].data)
+                if want_lyrics:
+                    uslts = tags.getall("USLT")
+                    if uslts:
+                        embedded_lyrics = str(uslts[0].text or "")
+        elif ext in (".m4a", ".mp4", ".aac"):
+            audio = MP4(str(fpath))
+            if "\xa9nam" in audio and audio["\xa9nam"]:
+                meta["title"] = str(audio["\xa9nam"][0])
+            if "\xa9ART" in audio and audio["\xa9ART"]:
+                meta["artist"] = str(audio["\xa9ART"][0])
+            if "\xa9alb" in audio and audio["\xa9alb"]:
+                meta["album"] = str(audio["\xa9alb"][0])
+            if "covr" in audio and audio["covr"]:
+                meta["hasCover"] = True
+                if want_cover:
+                    cover_bytes = bytes(audio["covr"][0])
+            if want_lyrics and "\xa9lyr" in audio and audio["\xa9lyr"]:
+                embedded_lyrics = str(audio["\xa9lyr"][0])
+        elif ext == ".flac":
+            audio = FLAC(str(fpath))
+            if audio.get("title"):
+                meta["title"] = str(audio["title"][0])
+            if audio.get("artist"):
+                meta["artist"] = str(audio["artist"][0])
+            if audio.get("album"):
+                meta["album"] = str(audio["album"][0])
+            if audio.pictures:
+                meta["hasCover"] = True
+                if want_cover:
+                    cover_bytes = bytes(audio.pictures[0].data)
+            if want_lyrics and audio.get("lyrics"):
+                embedded_lyrics = str(audio["lyrics"][0])
+        elif ext in (".opus", ".ogg"):
+            audio = OggOpus(str(fpath)) if ext == ".opus" else OggVorbis(str(fpath))
+            if audio.get("title"):
+                meta["title"] = str(audio["title"][0])
+            if audio.get("artist"):
+                meta["artist"] = str(audio["artist"][0])
+            if audio.get("album"):
+                meta["album"] = str(audio["album"][0])
+            mbp = audio.get("metadata_block_picture")
+            if mbp:
+                meta["hasCover"] = True
+                if want_cover:
+                    pic = Picture(base64.b64decode(mbp[0]))
+                    cover_bytes = bytes(pic.data)
+            if want_lyrics and audio.get("lyrics"):
+                embedded_lyrics = str(audio["lyrics"][0])
+    except Exception:
+        pass
+    return meta, cover_bytes, embedded_lyrics
+
+
+def list_library_items() -> list[dict]:
+    """Scan DOWNLOAD_DIR and return all playable audio & video files sorted newest first."""
+    DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    files = []
+    for p in DOWNLOAD_DIR.iterdir():
+        if not p.is_file() or p.name.startswith("."):
+            continue
+        ext = p.suffix.lower()
+        if ext not in MEDIA_EXTS:
+            continue
+        try:
+            st = p.stat()
+            files.append((st.st_mtime, st.st_size, p))
+        except OSError:
+            continue
+
+    files.sort(key=lambda x: x[0], reverse=True)
+    items = []
+    for mtime, size, p in files[:200]:
+        ext = p.suffix.lower()
+        kind = "video" if ext in VIDEO_EXTS else "audio"
+        meta, _, _ = extract_media_meta(p, want_cover=False, want_lyrics=False)
+        has_lrc = p.with_suffix(".lrc").is_file()
+        enc_name = urllib.parse.quote(p.name, safe="")
+        items.append({
+            "filename": p.name,
+            "title": meta["title"] or p.stem,
+            "artist": meta["artist"] or ("Video" if kind == "video" else "OmniFetch"),
+            "album": meta["album"],
+            "ext": ext.lstrip(".").upper(),
+            "kind": kind,
+            "size": size,
+            "sizeText": format_bytes(size),
+            "mtime": int(mtime),
+            "hasCover": meta["hasCover"],
+            "hasLyrics": has_lrc,
+            "streamUrl": f"/api/library/stream/{enc_name}",
+            "downloadUrl": f"/api/library/file/{enc_name}",
+            "coverUrl": f"/api/library/cover/{enc_name}" if meta["hasCover"] else "",
+            "lyricsUrl": f"/api/library/lyrics/{enc_name}",
+        })
+    return items
 
 
 # =============================================================================
@@ -2684,6 +3642,64 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length) if length > 0 else b"{}"
         return json.loads(raw.decode("utf-8"))
+
+    def serve_media_file(self, fpath: Path, is_stream: bool):
+        ext_mime = {
+            ".mp3": "audio/mpeg",
+            ".m4a": "audio/mp4",
+            ".flac": "audio/flac",
+            ".wav": "audio/wav",
+            ".opus": "audio/ogg",
+            ".ogg": "audio/ogg",
+            ".aac": "audio/aac",
+            ".webm": "audio/webm",
+            ".mp4": "video/mp4",
+            ".m4v": "video/mp4",
+            ".mov": "video/quicktime",
+            ".mkv": "video/x-matroska",
+        }
+        ctype = ext_mime.get(fpath.suffix.lower(), "application/octet-stream") if is_stream else "application/octet-stream"
+        file_size = fpath.stat().st_size
+        disp = make_content_disposition("inline" if is_stream else "attachment", fpath.name)
+
+        range_header = self.headers.get("Range") if is_stream else None
+        start = 0
+        end = file_size - 1
+        status_code = 200
+
+        if range_header and range_header.startswith("bytes="):
+            m = re.match(r"bytes=(\d*)-(\d*)", range_header)
+            if m:
+                s_str, e_str = m.groups()
+                if s_str:
+                    start = int(s_str)
+                if e_str:
+                    end = min(int(e_str), file_size - 1)
+                if start <= end < file_size:
+                    status_code = 206
+
+        length = max(0, end - start + 1)
+        self.send_response(status_code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Disposition", disp)
+        self.send_header("Accept-Ranges", "bytes")
+        if status_code == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+        self.send_header("Content-Length", str(length))
+        self.end_headers()
+
+        try:
+            with open(fpath, "rb") as f:
+                f.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = f.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
@@ -2759,6 +3775,65 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
             self.send_json(200, task)
             return
 
+        if path == "/api/library":
+            self.send_json(200, {"items": list_library_items()})
+            return
+
+        if path.startswith("/api/library/stream/") or path.startswith("/api/library/file/"):
+            is_stream = path.startswith("/api/library/stream/")
+            raw_name = path.split("/api/library/stream/" if is_stream else "/api/library/file/", 1)[1]
+            fpath = resolve_library_file(raw_name)
+            if not fpath:
+                self.send_json(404, {"error": "File not found"})
+                return
+            self.serve_media_file(fpath, is_stream=is_stream)
+            return
+
+        if path.startswith("/api/library/cover/"):
+            raw_name = path.split("/api/library/cover/", 1)[1]
+            fpath = resolve_library_file(raw_name)
+            if not fpath:
+                self.send_response(404)
+                self.end_headers()
+                return
+            _, cover_bytes, _ = extract_media_meta(fpath, want_cover=True, want_lyrics=False)
+            if not cover_bytes:
+                self.send_response(404)
+                self.end_headers()
+                return
+            mime = "image/png" if cover_bytes[:8].startswith(b"\x89PNG") else "image/jpeg"
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.send_header("Content-Length", str(len(cover_bytes)))
+            self.end_headers()
+            self.wfile.write(cover_bytes)
+            return
+
+        if path.startswith("/api/library/lyrics/"):
+            raw_name = path.split("/api/library/lyrics/", 1)[1]
+            fpath = resolve_library_file(raw_name)
+            if not fpath:
+                self.send_json(404, {"error": "File not found"})
+                return
+            lrc_path = fpath.with_suffix(".lrc")
+            synced = ""
+            plain = ""
+            if lrc_path.is_file():
+                try:
+                    synced = lrc_path.read_text(encoding="utf-8", errors="ignore").strip()
+                except Exception:
+                    pass
+            if not synced:
+                _, _, emb = extract_media_meta(fpath, want_cover=False, want_lyrics=True)
+                if emb:
+                    if re.search(r"\[\d+:\d+", emb):
+                        synced = emb
+                    else:
+                        plain = emb
+            self.send_json(200, {"synced": synced, "plain": plain})
+            return
+
         if path.startswith("/api/file/") or path.startswith("/api/stream/"):
             is_stream = path.startswith("/api/stream/")
             tid = path.split("/api/stream/" if is_stream else "/api/file/", 1)[1]
@@ -2771,59 +3846,7 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
             if not fpath.is_file():
                 self.send_json(404, {"error": "File missing on disk"})
                 return
-            ext_mime = {
-                ".mp3": "audio/mpeg",
-                ".m4a": "audio/mp4",
-                ".flac": "audio/flac",
-                ".wav": "audio/wav",
-                ".opus": "audio/ogg",
-                ".ogg": "audio/ogg",
-                ".webm": "audio/webm",
-                ".mp4": "video/mp4",
-                ".mkv": "video/x-matroska",
-            }
-            ctype = ext_mime.get(fpath.suffix.lower(), "application/octet-stream") if is_stream else "application/octet-stream"
-            file_size = fpath.stat().st_size
-            disp = make_content_disposition("inline" if is_stream else "attachment", fpath.name)
-
-            range_header = self.headers.get("Range") if is_stream else None
-            start = 0
-            end = file_size - 1
-            status_code = 200
-
-            if range_header and range_header.startswith("bytes="):
-                m = re.match(r"bytes=(\d*)-(\d*)", range_header)
-                if m:
-                    s_str, e_str = m.groups()
-                    if s_str:
-                        start = int(s_str)
-                    if e_str:
-                        end = min(int(e_str), file_size - 1)
-                    if start <= end < file_size:
-                        status_code = 206
-
-            length = max(0, end - start + 1)
-            self.send_response(status_code)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Content-Disposition", disp)
-            self.send_header("Accept-Ranges", "bytes")
-            if status_code == 206:
-                self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
-            self.send_header("Content-Length", str(length))
-            self.end_headers()
-
-            try:
-                with open(fpath, "rb") as f:
-                    f.seek(start)
-                    remaining = length
-                    while remaining > 0:
-                        chunk = f.read(min(65536, remaining))
-                        if not chunk:
-                            break
-                        self.wfile.write(chunk)
-                        remaining -= len(chunk)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
+            self.serve_media_file(fpath, is_stream=is_stream)
             return
 
         self.send_json(404, {"error": "Not found"})
