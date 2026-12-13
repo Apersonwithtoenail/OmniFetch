@@ -33,7 +33,7 @@ except Exception:
 # CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "3.3"
+APP_VERSION = "3.4"
 SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 IS_WINDOWS = SYSTEM_OS == "Windows"
 IS_MAC = SYSTEM_OS == "Darwin"
@@ -50,8 +50,9 @@ TASKS = {}
 TASKS_LOCK = threading.Lock()
 
 META_CACHE = {}
+SEARCH_CACHE = {}
 META_CACHE_LOCK = threading.Lock()
-META_CACHE_TTL = 600  # 10-minute RAM metadata cache
+META_CACHE_TTL = 600  # 10-minute RAM metadata & search cache
 
 
 def clean_subprocess_env() -> dict:
@@ -591,6 +592,124 @@ def open_in_file_manager(target_path: Path | None = None) -> str:
 # =============================================================================
 # YT-DLP STREAM INSPECTOR & DOWNLOAD WORKER
 # =============================================================================
+
+def search_media(query: str, limit: int = 8) -> dict:
+    """Search YouTube via yt-dlp and rank results so official, safe, highest-quality audio comes first."""
+    deps = check_dependencies()
+    if not deps["yt_dlp"]:
+        raise RuntimeError("yt-dlp is not installed on this server/machine.")
+
+    q_clean = query.strip()
+    cache_key = q_clean.lower()
+    with META_CACHE_LOCK:
+        cached = SEARCH_CACHE.get(cache_key)
+        if cached and (time.time() - cached[0]) < META_CACHE_TTL:
+            return cached[1]
+
+    cmd = [
+        "yt-dlp",
+        "--flat-playlist",
+        "--dump-single-json",
+        "--no-warnings",
+        f"ytsearch{limit}:{q_clean}",
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, env=clean_subprocess_env())
+    if proc.returncode != 0:
+        err_msg = (proc.stderr or proc.stdout or "Search failed").strip().splitlines()
+        raise RuntimeError(err_msg[-1] if err_msg else "yt-dlp search failed")
+
+    data = json.loads(proc.stdout)
+    entries = data.get("entries") or []
+    q_low = q_clean.lower()
+
+    unwanted_terms = (
+        "slowed", "reverb", "sped up", "nightcore", "8d", "bass boosted",
+        "remix", "phonk", "funk", "1 hour", "10 hour", "loop", "karaoke",
+        "instrumental", "cover", "reaction", "tiktok", "shorts", "tribute",
+        "breakcore", "mashup", "live", "concert", "extended",
+    )
+    long_ok = any(w in q_low for w in ("hour", "mix", "full album", "podcast", "playlist", "live", "concert"))
+
+    scored = []
+    for idx, e in enumerate(entries):
+        url = e.get("url") or e.get("webpage_url") or ""
+        if not url:
+            vid_id = e.get("id")
+            if vid_id:
+                url = f"https://www.youtube.com/watch?v={vid_id}"
+            else:
+                continue
+
+        title = (e.get("title") or "Untitled").strip()
+        channel = (e.get("channel") or e.get("uploader") or "Unknown").strip()
+        dur_sec = int(e.get("duration") or 0)
+        views = int(e.get("view_count") or 0)
+        thumbs = e.get("thumbnails") or []
+        thumb = thumbs[-1].get("url") if thumbs else (e.get("thumbnail") or "")
+
+        t_low = title.lower()
+        c_low = channel.lower()
+
+        score = max(0, 12 - idx)  # base YouTube relevance
+        badge = "YouTube"
+        is_official = False
+
+        if c_low.endswith("- topic"):
+            score += 55
+            badge = "Official Master"
+            is_official = True
+        elif "official audio" in t_low or "provided to youtube" in t_low:
+            score += 48
+            badge = "Official Audio"
+            is_official = True
+        elif "official music video" in t_low or "official video" in t_low or "official mv" in t_low:
+            score += 26
+            badge = "Official Video"
+            is_official = True
+        elif "official lyric" in t_low or "official visualizer" in t_low:
+            score += 22
+            badge = "Official Lyric"
+            is_official = True
+
+        if any(k in c_low for k in ("vevo", "records", "inc.", "official", "music")):
+            score += 12
+
+        for term in unwanted_terms:
+            if term in t_low and term not in q_low:
+                score -= 45
+
+        if dur_sec > 0:
+            if dur_sec < 35 and "short" not in q_low:
+                score -= 30
+            elif dur_sec > 1200 and not long_ok:
+                score -= 35
+
+        if views >= 1_000_000:
+            score += 8
+        elif views >= 100_000:
+            score += 4
+
+        scored.append((score, {
+            "url": url,
+            "title": title,
+            "uploader": channel,
+            "duration": format_duration(dur_sec) if dur_sec else "",
+            "durationSec": dur_sec,
+            "thumbnail": thumb,
+            "badge": badge,
+            "isOfficial": is_official,
+        }))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    results = [item for _, item in scored]
+    if results:
+        results[0]["isBestMatch"] = True
+
+    out = {"query": q_clean, "results": results}
+    with META_CACHE_LOCK:
+        SEARCH_CACHE[cache_key] = (time.time(), out)
+    return out
+
 
 def inspect_url(url: str) -> dict:
     deps = check_dependencies()
@@ -1573,6 +1692,98 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     @keyframes rot { to { transform: rotate(360deg); } }
 
+    .search-list {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .sr-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 9px;
+      border-radius: 13px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      cursor: pointer;
+      transition: all 0.15s ease;
+      text-align: left;
+      width: 100%;
+      color: var(--text);
+    }
+    .sr-item:hover { border-color: var(--accent-border); background: var(--card-hover); transform: translateY(-1px); }
+    .sr-item.best { border-color: rgba(16, 185, 129, 0.35); background: linear-gradient(135deg, rgba(16, 185, 129, 0.08), var(--card-2)); }
+    .sr-thumb-wrap {
+      position: relative;
+      width: 96px;
+      height: 54px;
+      border-radius: 9px;
+      overflow: hidden;
+      flex-shrink: 0;
+      background: #0d0d13;
+      border: 1px solid var(--border);
+    }
+    .sr-thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .sr-dur {
+      position: absolute;
+      right: 4px;
+      bottom: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: rgba(0, 0, 0, 0.8);
+      color: #fff;
+    }
+    .sr-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+    .sr-title {
+      font-size: 13px;
+      font-weight: 650;
+      line-height: 1.3;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .sr-sub {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      color: var(--text-2);
+    }
+    .sr-pill {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1.5px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--border-hi);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-2);
+    }
+    .sr-pill.best {
+      color: var(--accent-2);
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+    }
+    .back-results-btn {
+      align-self: flex-start;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      color: var(--text-2);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .back-results-btn:hover { border-color: var(--border-hi); color: var(--text); }
+
     .hidden { display: none !important; }
 
     @media (max-width: 540px) {
@@ -1635,11 +1846,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
           </svg>
         </span>
-        <input id="url-input" class="search-input" type="text" placeholder="Paste any YouTube, SoundCloud, Bandcamp or video link..." autocomplete="off" spellcheck="false" />
+        <input id="url-input" class="search-input" type="text" placeholder="Paste a link OR search any song, artist, or video..." autocomplete="off" spellcheck="false" />
         <button id="btn-clear" type="button" class="ghost-btn hidden" title="Clear">&times;</button>
         <button id="btn-paste" type="button" class="ghost-btn" title="Paste link">Paste</button>
         <button id="btn-inspect" type="submit" class="btn-primary">
-          <span id="btn-inspect-label">Fetch</span>
+          <span id="btn-inspect-label">Search</span>
         </button>
       </div>
       <div id="inspect-error" class="notice err hidden" style="margin-top:10px;"></div>
@@ -1648,20 +1859,30 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <!-- WELCOME EMPTY STATE -->
     <section id="empty-hint" class="welcome">
       <h2>Download real quality — zero fake bloat</h2>
-      <p>Paste a link above to see every real resolution &amp; audio stream available, with automatic square cover art, artist tags, and synced lyrics.</p>
+      <p>Search any song or paste a link above to find the highest-quality official audio &amp; video streams, with automatic square cover art, tags, and synced lyrics.</p>
       <div class="site-pills">
+        <span class="site-pill">Song Search</span>
         <span class="site-pill">YouTube</span>
         <span class="site-pill">YouTube Music</span>
         <span class="site-pill">SoundCloud</span>
         <span class="site-pill">Bandcamp</span>
-        <span class="site-pill">Instagram</span>
         <span class="site-pill">1,000+ sites</span>
       </div>
+    </section>
+
+    <!-- SEARCH RESULTS CARD -->
+    <section id="search-card" class="card hidden">
+      <div class="section-label">
+        <span id="search-title">Search Results</span>
+        <button id="btn-close-search" type="button" class="clear-done-btn">Close</button>
+      </div>
+      <div id="search-list" class="search-list"></div>
     </section>
 
     <!-- MEDIA CARD -->
     <section id="media-card" class="card hidden">
       <div id="hero-glow" class="hero-glow"></div>
+      <button id="btn-back-search" type="button" class="back-results-btn hidden">&larr; Back to search results</button>
 
       <div class="media-head">
         <div id="thumb-wrap" class="thumb-wrap">
@@ -2176,12 +2397,104 @@ HTML_PAGE = r"""<!DOCTYPE html>
     const clearBtn = document.getElementById('btn-clear');
     const pasteBtn = document.getElementById('btn-paste');
 
+    function looksLikeUrl(text) {
+      const s = (text || '').trim();
+      if (/^https?:\/\//i.test(s)) return true;
+      return /^(www\.)?(youtube\.com|youtu\.be|music\.youtube\.com|soundcloud\.com|bandcamp\.com|instagram\.com|tiktok\.com|vimeo\.com|x\.com|twitter\.com|twitch\.tv|reddit\.com|bilibili\.com|dailymotion\.com)\//i.test(s);
+    }
+
     function syncInputButtons() {
-      const hasText = urlInput.value.trim().length > 0;
+      const val = urlInput.value.trim();
+      const hasText = val.length > 0;
       clearBtn.classList.toggle('hidden', !hasText);
       pasteBtn.classList.toggle('hidden', hasText);
+      const lbl = document.getElementById('btn-inspect-label');
+      if (lbl && !document.getElementById('btn-inspect').disabled) {
+        lbl.textContent = (!hasText || looksLikeUrl(val)) ? 'Fetch' : 'Search';
+      }
     }
     urlInput.addEventListener('input', syncInputButtons);
+
+    function renderSearchResults(query, results) {
+      state.searchResults = results || [];
+      state.searchQuery = query || '';
+      const card = document.getElementById('search-card');
+      const list = document.getElementById('search-list');
+      const titleEl = document.getElementById('search-title');
+      document.getElementById('empty-hint').classList.add('hidden');
+      document.getElementById('media-card').classList.add('hidden');
+      card.classList.remove('hidden');
+      titleEl.textContent = `Best Matches for "${query}"`;
+
+      if (!results || results.length === 0) {
+        list.innerHTML = '<div class="notice">No matching songs or videos found. Try different keywords or paste a direct link.</div>';
+        return;
+      }
+
+      list.innerHTML = results.map((r, i) => `
+        <button type="button" class="sr-item ${r.isBestMatch ? 'best' : ''}" data-sidx="${i}">
+          <div class="sr-thumb-wrap">
+            ${r.thumbnail ? `<img class="sr-thumb" src="${escapeHtml(r.thumbnail)}" alt="" loading="lazy" />` : ''}
+            ${r.duration ? `<span class="sr-dur">${escapeHtml(r.duration)}</span>` : ''}
+          </div>
+          <div class="sr-meta">
+            <div class="sr-title">${escapeHtml(r.title)}</div>
+            <div class="sr-sub">
+              <span>${escapeHtml(r.uploader)}</span>
+              ${r.isBestMatch ? `<span class="sr-pill best">Best Quality Match · ${escapeHtml(r.badge)}</span>` : `<span class="sr-pill">${escapeHtml(r.badge)}</span>`}
+            </div>
+          </div>
+        </button>
+      `).join('');
+
+      list.querySelectorAll('[data-sidx]').forEach(el => {
+        el.addEventListener('click', () => {
+          const item = state.searchResults[Number(el.dataset.sidx)];
+          if (item && item.url) {
+            inspectTargetUrl(item.url, true);
+          }
+        });
+      });
+    }
+
+    async function inspectTargetUrl(rawUrl, fromSearch = false) {
+      const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+      const errBox = document.getElementById('inspect-error');
+      const btn = document.getElementById('btn-inspect');
+      const lbl = document.getElementById('btn-inspect-label');
+      errBox.classList.add('hidden');
+      btn.disabled = true;
+      lbl.innerHTML = '<span class="spin"></span>';
+      try {
+        const res = await fetch('/api/inspect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to inspect URL');
+        state.media = data;
+        document.getElementById('search-card').classList.add('hidden');
+        document.getElementById('btn-back-search').classList.toggle('hidden', !(fromSearch && state.searchResults && state.searchResults.length > 0));
+        renderMedia();
+      } catch (err) {
+        setNotice(errBox, 'err', err.message);
+        errBox.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+        syncInputButtons();
+      }
+    }
+
+    document.getElementById('btn-close-search').addEventListener('click', () => {
+      document.getElementById('search-card').classList.add('hidden');
+      if (!state.media) document.getElementById('empty-hint').classList.remove('hidden');
+    });
+
+    document.getElementById('btn-back-search').addEventListener('click', () => {
+      document.getElementById('media-card').classList.add('hidden');
+      document.getElementById('search-card').classList.remove('hidden');
+    });
 
     clearBtn.addEventListener('click', () => {
       urlInput.value = '';
@@ -2248,31 +2561,35 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     document.getElementById('inspect-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const url = urlInput.value.trim();
+      const raw = urlInput.value.trim();
       const errBox = document.getElementById('inspect-error');
       const btn = document.getElementById('btn-inspect');
       const lbl = document.getElementById('btn-inspect-label');
       errBox.classList.add('hidden');
-      if (!url) return;
+      if (!raw) return;
+
+      if (looksLikeUrl(raw)) {
+        await inspectTargetUrl(raw, false);
+        return;
+      }
 
       btn.disabled = true;
       lbl.innerHTML = '<span class="spin"></span>';
       try {
-        const res = await fetch('/api/inspect', {
+        const res = await fetch('/api/search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url }),
+          body: JSON.stringify({ query: raw }),
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Failed to inspect URL');
-        state.media = data;
-        renderMedia();
+        if (!res.ok) throw new Error(data.error || 'Search failed');
+        renderSearchResults(data.query || raw, data.results || []);
       } catch (err) {
         setNotice(errBox, 'err', err.message);
         errBox.classList.remove('hidden');
       } finally {
         btn.disabled = false;
-        lbl.textContent = 'Fetch';
+        syncInputButtons();
       }
     });
 
@@ -2513,6 +2830,19 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
+
+        if path == "/api/search":
+            try:
+                body = self.read_json()
+                query = (body.get("query") or "").strip()
+                if not query:
+                    self.send_json(400, {"error": "Please enter a song name or search query."})
+                    return
+                res = search_media(query)
+                self.send_json(200, res)
+            except Exception as exc:
+                self.send_json(400, {"error": str(exc)})
+            return
 
         if path == "/api/inspect":
             try:

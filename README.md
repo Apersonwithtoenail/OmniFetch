@@ -16,6 +16,7 @@
 
 ## Highlights
 
+- **Built-in Song & Video Search** — Type any song name or artist directly (no link needed!) and OmniFetch automatically ranks official `- Topic` masters and Official Audio uploads first while filtering out slowed/reverb/remix spam.
 - **1,000+ Supported Sites** — Powered by [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) and `FFmpeg` (YouTube, YouTube Music, SoundCloud, Bandcamp, Instagram, Vimeo, and more).
 - **Real Streams Only** — Inspects actual available video resolutions (up to 4K/8K) and native audio codecs/bitrates before downloading.
 - **Automatic Music Tagging** — Embeds clean Title, Artist, Album, Year, center-cropped **600×600 square cover art**, and **synced lyrics (`.lrc`)** from [LRCLIB](https://lrclib.net) into MP3, M4A, FLAC, Opus, and OGG files via `mutagen`.
