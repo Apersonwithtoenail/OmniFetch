@@ -33,7 +33,7 @@ except Exception:
 # CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "3.2.1"
+APP_VERSION = "3.2.2"
 SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 IS_WINDOWS = SYSTEM_OS == "Windows"
 IS_MAC = SYSTEM_OS == "Darwin"
@@ -52,6 +52,20 @@ TASKS_LOCK = threading.Lock()
 META_CACHE = {}
 META_CACHE_LOCK = threading.Lock()
 META_CACHE_TTL = 600  # 10-minute RAM metadata cache
+
+
+def clean_subprocess_env() -> dict:
+    """Restore original library paths so external tools (yt-dlp, ffmpeg, browsers)
+    never load PyInstaller's bundled shared libraries."""
+    env = os.environ.copy()
+    if getattr(sys, "frozen", False):
+        for var in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "LIBPATH"):
+            orig = env.get(f"{var}_ORIG")
+            if orig is not None:
+                env[var] = orig
+            else:
+                env.pop(var, None)
+    return env
 
 
 def check_dependencies() -> dict:
@@ -171,7 +185,7 @@ def fetch_square_cover_art(thumb_url: str, work_dir: Path) -> bytes | None:
                 "-q:v", "2",
                 str(sq_jpg),
             ]
-            res = subprocess.run(cmd, capture_output=True, timeout=15)
+            res = subprocess.run(cmd, capture_output=True, timeout=15, env=clean_subprocess_env())
             if res.returncode == 0 and sq_jpg.is_file() and sq_jpg.stat().st_size > 0:
                 return sq_jpg.read_bytes()
         return raw_bytes
@@ -410,7 +424,7 @@ def install_desktop_app() -> dict:
     desktop_path.chmod(0o755)
 
     if shutil.which("update-desktop-database"):
-        subprocess.run(["update-desktop-database", str(apps_dir)], capture_output=True)
+        subprocess.run(["update-desktop-database", str(apps_dir)], capture_output=True, env=clean_subprocess_env())
 
     return {
         "ok": True,
@@ -439,7 +453,7 @@ def open_app_window(url: str):
         for app_name in ("Google Chrome", "Microsoft Edge", "Brave Browser"):
             app_path = f"/Applications/{app_name}.app"
             if os.path.exists(app_path):
-                subprocess.Popen(["open", "-na", app_name, "--args", f"--app={url}", "--window-size=740,860"])
+                subprocess.Popen(["open", "-na", app_name, "--args", f"--app={url}", "--window-size=740,860"], env=clean_subprocess_env())
                 return
         webbrowser.open(url)
         return
@@ -453,12 +467,13 @@ def open_app_window(url: str):
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     start_new_session=True,
+                    env=clean_subprocess_env(),
                 )
                 return
             except Exception:
                 pass
     if shutil.which("xdg-open"):
-        subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env=clean_subprocess_env())
     else:
         webbrowser.open(url)
 
@@ -539,9 +554,9 @@ def open_in_file_manager(target_path: Path | None = None) -> str:
 
     if IS_MAC:
         if is_file:
-            subprocess.Popen(["open", "-R", str(target_path)])
+            subprocess.Popen(["open", "-R", str(target_path)], env=clean_subprocess_env())
         else:
-            subprocess.Popen(["open", str(folder_path)])
+            subprocess.Popen(["open", str(folder_path)], env=clean_subprocess_env())
         return "finder"
 
     candidates = []
@@ -565,7 +580,7 @@ def open_in_file_manager(target_path: Path | None = None) -> str:
     last_err = None
     for name, cmd in candidates:
         try:
-            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env=clean_subprocess_env())
             return name
         except Exception as exc:
             last_err = exc
@@ -588,7 +603,7 @@ def inspect_url(url: str) -> dict:
             return cached[1]
 
     cmd = ["yt-dlp", "--dump-single-json", "--no-playlist", "--no-warnings", url]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45, env=clean_subprocess_env())
     if proc.returncode != 0:
         err_msg = (proc.stderr or proc.stdout or "Could not read link").strip().splitlines()
         raise RuntimeError(err_msg[-1] if err_msg else "yt-dlp failed to analyze URL")
@@ -787,7 +802,7 @@ def run_download_worker(task_id: str, payload: dict):
     eta_re = re.compile(r"ETA\s+([0-9:]+)")
 
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=clean_subprocess_env())
         last_lines = []
         for raw_line in proc.stdout:
             line = raw_line.strip()
