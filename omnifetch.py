@@ -33,7 +33,7 @@ except Exception:
 # CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "3.2"
+APP_VERSION = "3.2.1"
 SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 IS_WINDOWS = SYSTEM_OS == "Windows"
 IS_MAC = SYSTEM_OS == "Darwin"
@@ -1462,7 +1462,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           </svg>
         </div>
         <span class="brand-title">OmniFetch</span>
-        <span class="ver-pill">v3.1</span>
+        <span class="ver-pill">v__APP_VERSION__</span>
       </div>
 
       <div class="top-actions">
@@ -2193,7 +2193,7 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == "/" or path == "/index.html":
-            body = HTML_PAGE.encode("utf-8")
+            body = HTML_PAGE.replace("__APP_VERSION__", APP_VERSION).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
