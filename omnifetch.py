@@ -29,11 +29,18 @@ try:
 except Exception:
     HAS_MUTAGEN = False
 
+try:
+    import yt_dlp as _yt_dlp_lib
+    HAS_YTDLP_LIB = True
+except Exception:
+    _yt_dlp_lib = None
+    HAS_YTDLP_LIB = False
+
 # =============================================================================
 # CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "3.6.1"
+APP_VERSION = "3.7"
 SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 IS_WINDOWS = SYSTEM_OS == "Windows"
 IS_MAC = SYSTEM_OS == "Darwin"
@@ -83,7 +90,7 @@ def check_dependencies() -> dict:
     """Verify yt-dlp, ffmpeg, and mutagen across Windows, macOS, and Linux."""
     return {
         "os": SYSTEM_OS,
-        "yt_dlp": shutil.which("yt-dlp") is not None,
+        "yt_dlp": HAS_YTDLP_LIB or (shutil.which("yt-dlp") is not None),
         "ffmpeg": shutil.which("ffmpeg") is not None,
         "mutagen": HAS_MUTAGEN,
     }
@@ -624,19 +631,32 @@ def search_media(query: str, limit: int = 8) -> dict:
         if cached and (time.time() - cached[0]) < META_CACHE_TTL:
             return cached[1]
 
-    cmd = [
-        "yt-dlp",
-        "--flat-playlist",
-        "--dump-single-json",
-        "--no-warnings",
-        f"ytsearch{limit}:{q_clean}",
-    ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, env=clean_subprocess_env())
-    if proc.returncode != 0:
-        err_msg = (proc.stderr or proc.stdout or "Search failed").strip().splitlines()
-        raise RuntimeError(err_msg[-1] if err_msg else "yt-dlp search failed")
-
-    data = json.loads(proc.stdout)
+    if HAS_YTDLP_LIB:
+        ydl_opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "extract_flat": "in_playlist",
+            "skip_download": True,
+            "socket_timeout": 10,
+        }
+        try:
+            with _yt_dlp_lib.YoutubeDL(ydl_opts) as ydl:
+                data = ydl.extract_info(f"ytsearch{limit}:{q_clean}", download=False) or {}
+        except Exception as exc:
+            raise RuntimeError(str(exc))
+    else:
+        cmd = [
+            "yt-dlp",
+            "--flat-playlist",
+            "--dump-single-json",
+            "--no-warnings",
+            f"ytsearch{limit}:{q_clean}",
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, env=clean_subprocess_env())
+        if proc.returncode != 0:
+            err_msg = (proc.stderr or proc.stdout or "Search failed").strip().splitlines()
+            raise RuntimeError(err_msg[-1] if err_msg else "yt-dlp search failed")
+        data = json.loads(proc.stdout)
     entries = data.get("entries") or []
     q_low = q_clean.lower()
 
@@ -739,18 +759,53 @@ def inspect_url(url: str) -> dict:
         if cached and (time.time() - cached[0]) < META_CACHE_TTL:
             return cached[1]
 
-    cmd = ["yt-dlp", "--dump-single-json", "--no-playlist", "--no-warnings", url]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45, env=clean_subprocess_env())
-    if proc.returncode != 0:
-        err_msg = (proc.stderr or proc.stdout or "Could not read link").strip().splitlines()
-        raise RuntimeError(err_msg[-1] if err_msg else "yt-dlp failed to analyze URL")
+    if HAS_YTDLP_LIB:
+        ydl_opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "skip_download": True,
+            "socket_timeout": 12,
+            "playlist_items": "1",
+        }
+        try:
+            with _yt_dlp_lib.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(url, download=False)
+        except Exception as exc:
+            raise RuntimeError(str(exc))
+        if not info:
+            raise RuntimeError("Could not extract media info from this link.")
+    else:
+        cmd = ["yt-dlp", "--dump-single-json", "--no-playlist", "--no-warnings", "--playlist-items", "1", url]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45, env=clean_subprocess_env())
+        if proc.returncode != 0:
+            err_msg = (proc.stderr or proc.stdout or "Could not read link").strip().splitlines()
+            raise RuntimeError(err_msg[-1] if err_msg else "yt-dlp failed to analyze URL")
+        info = json.loads(proc.stdout)
 
-    info = json.loads(proc.stdout)
+    # Unwrap multi-entry pages (Instagram carousels, Reddit galleries, Twitter threads, generic embeds)
+    if (not info.get("formats")) and info.get("entries"):
+        entries = [e for e in (info.get("entries") or []) if isinstance(e, dict)]
+        if entries:
+            first = entries[0]
+            if not first.get("formats") and first.get("url") and first.get("url") != url and HAS_YTDLP_LIB:
+                try:
+                    with _yt_dlp_lib.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True, "socket_timeout": 12}) as ydl:
+                        sub = ydl.extract_info(first["url"], download=False)
+                        if sub:
+                            first = sub
+                except Exception:
+                    pass
+            info = first
+
     formats = info.get("formats") or []
 
     video_by_height = {}
     best_audio = None
     native_m4a = None
+    has_any_video_format = False
+    fallback_video_size = 0
+    fallback_video_codec = "mp4"
 
     for f in formats:
         raw_vcodec = f.get("vcodec")
@@ -761,6 +816,14 @@ def inspect_url(url: str) -> dict:
             continue
 
         height = f.get("height")
+        if not height and isinstance(f.get("resolution"), str):
+            m_res = re.search(r"(\d+)x(\d+)", f["resolution"])
+            if m_res:
+                height = int(m_res.group(2))
+            else:
+                m_p = re.search(r"(\d{3,4})p", f["resolution"])
+                if m_p:
+                    height = int(m_p.group(1))
         abr = f.get("abr") or f.get("tbr") or 0
         size = f.get("filesize") or f.get("filesize_approx") or 0
         fmt_id = str(f.get("format_id") or "")
@@ -782,17 +845,28 @@ def inspect_url(url: str) -> dict:
             if ext == "m4a" and (native_m4a is None or candidate["abr"] > native_m4a["abr"]):
                 native_m4a = candidate
 
-        if raw_vcodec != "none" and height and height >= 144:
-            fps = f.get("fps") or 30
-            existing = video_by_height.get(height)
-            if existing is None or (f.get("tbr") or 0) > (existing.get("tbr") or 0):
-                video_by_height[height] = {
-                    "height": int(height),
-                    "fps": int(round(fps)) if fps else 30,
-                    "vcodec": str(raw_vcodec or ext).split(".")[0],
-                    "tbr": f.get("tbr") or 0,
-                    "size": size,
-                }
+        is_video_stream = (raw_vcodec != "none") and (
+            bool(height and height >= 144)
+            or ext in ("mp4", "mkv", "mov", "m4v", "ts", "flv")
+            or (raw_vcodec not in (None, "none"))
+        )
+        if is_video_stream:
+            has_any_video_format = True
+            if size > fallback_video_size:
+                fallback_video_size = size
+            if raw_vcodec not in (None, "none"):
+                fallback_video_codec = str(raw_vcodec).split(".")[0]
+            if height and height >= 144:
+                fps = f.get("fps") or 30
+                existing = video_by_height.get(height)
+                if existing is None or (f.get("tbr") or 0) > (existing.get("tbr") or 0):
+                    video_by_height[height] = {
+                        "height": int(height),
+                        "fps": int(round(fps)) if fps else 30,
+                        "vcodec": str(raw_vcodec or ext).split(".")[0],
+                        "tbr": f.get("tbr") or 0,
+                        "size": size,
+                    }
 
     if not video_by_height and info.get("height") and info.get("height") >= 144 and info.get("vcodec") != "none" and (info.get("ext") or "").lower() != "mhtml":
         h = int(info["height"])
@@ -804,6 +878,8 @@ def inspect_url(url: str) -> dict:
             "tbr": info.get("tbr") or 0,
             "size": info.get("filesize") or info.get("filesize_approx") or 0,
         }
+
+    had_separate_audio = best_audio is not None
 
     if best_audio is None:
         ext = (info.get("ext") or "m4a").lower()
@@ -859,6 +935,22 @@ def inspect_url(url: str) -> dict:
             "sizeText": _fmt_size(est_total, v_est or bool(best_audio.get("estimated"))),
         })
 
+    if not resolutions and (has_any_video_format or (info.get("ext") or "").lower() in ("mp4", "mkv", "mov", "m4v", "webm")):
+        fb_size = fallback_video_size or (info.get("filesize") or info.get("filesize_approx") or 0)
+        resolutions.append({
+            "height": 0,
+            "label": "Best",
+            "detail": "Original Video",
+            "codec": fallback_video_codec,
+            "sizeText": format_bytes(fb_size),
+        })
+
+    extractor_key = (info.get("extractor_key") or "Web")
+    prefer_video = bool(resolutions) and (
+        not had_separate_audio
+        or extractor_key.lower() in ("instagram", "tiktok", "twitter", "facebook", "reddit", "vimeo", "twitch", "generic", "dailymotion", "streamable")
+    )
+
     audio_sizes = {
         "original": _fmt_size(best_audio["size"], bool(best_audio.get("estimated"))),
         "m4a": _fmt_size(native_m4a["size"], bool(native_m4a.get("estimated"))) if native_m4a else _fmt_size(_est_bytes(192), True),
@@ -874,7 +966,8 @@ def inspect_url(url: str) -> dict:
         "duration": format_duration(info.get("duration")),
         "durationSec": duration_sec,
         "thumbnail": info.get("thumbnail") or "",
-        "extractor": info.get("extractor_key") or "Web",
+        "extractor": extractor_key,
+        "preferVideo": prefer_video,
         "meta": parse_clean_metadata(info),
         "resolutions": resolutions,
         "audioSizes": audio_sizes,
@@ -922,99 +1015,176 @@ def run_download_worker(task_id: str, payload: dict):
     meta = payload.get("meta") or {}
 
     out_template = str(job_tmp_dir / "%(title).120B.%(ext)s")
-    cmd = [
-        "yt-dlp",
-        "--newline",
-        "--no-playlist",
-        "--no-warnings",
-        "-N", "8",
-        "--http-chunk-size", "10M",
-        "-o", out_template,
-    ]
-    if shutil.which("aria2c"):
-        cmd += [
-            "--downloader", "http:aria2c",
-            "--downloader", "https:aria2c",
-            "--downloader-args", "aria2c:-x 16 -s 16 -k 1M --file-allocation=none --summary-interval=1 --console-log-level=warn",
-        ]
-
-    if mode == "video":
-        if height:
-            cmd += ["-f", f"bestvideo[height<={int(height)}]+bestaudio/best[height<={int(height)}]/best"]
-        else:
-            cmd += ["-f", "bestvideo+bestaudio/best"]
-        if container in ("mp4", "mkv", "webm"):
-            cmd += ["--merge-output-format", container]
-        if embed_tags:
-            cmd += ["--embed-metadata"]
-            if container in ("mp4", "mkv"):
-                cmd += ["--embed-thumbnail"]
-    else:
-        safe_id_re = re.compile(r"^[A-Za-z0-9._+-]+$")
-        if audio_format == "original":
-            if audio_format_id and safe_id_re.match(audio_format_id):
-                cmd += ["-f", audio_format_id]
-            else:
-                cmd += ["-f", "bestaudio/best"]
-        elif audio_format == "m4a" and native_m4a_id and safe_id_re.match(native_m4a_id):
-            cmd += ["-f", native_m4a_id]
-        else:
-            cmd += ["-f", "bestaudio/best", "-x", "--audio-format", audio_format]
-            if audio_format == "mp3":
-                cmd += ["--audio-quality", "0"]
-            cmd += ["--add-metadata"]
-
-    cmd.append(url)
-    update_task(task_id, status="running", progress=5, stage="Starting yt-dlp...")
-
-    progress_re = re.compile(r"\[download\]\s+(\d+(?:\.\d+)?)%(?:\s+of\s+~?\s*([^\s]+))?")
-    speed_re = re.compile(r"at\s+([^\s]+/s)")
-    eta_re = re.compile(r"ETA\s+([0-9:]+)")
-    aria_re = re.compile(r"([0-9.]+[KMGT]?i?B/[0-9.]+[KMGT]?i?B)\((\d+)%\)")
-    aria_dl_re = re.compile(r"DL:([^\s\]]+)")
-    aria_eta_re = re.compile(r"ETA:([^\s\]]+)")
+    update_task(task_id, status="running", progress=5, stage="Starting download...")
 
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=clean_subprocess_env())
-        last_lines = []
-        for raw_line in proc.stdout:
-            line = raw_line.strip()
-            if not line:
-                continue
-            last_lines.append(line)
-            if len(last_lines) > 10:
-                last_lines.pop(0)
+        if HAS_YTDLP_LIB:
+            def _prog_hook(d):
+                st = d.get("status")
+                if st == "downloading":
+                    total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                    done = d.get("downloaded_bytes") or 0
+                    if total > 0:
+                        pct = min(92, max(5, int((done / total) * 92)))
+                        stage = f"Downloading {format_bytes(done)} / {format_bytes(total)}"
+                    else:
+                        pct = 25
+                        stage = f"Downloading {format_bytes(done)}" if done else "Downloading..."
+                    spd = d.get("speed")
+                    eta = d.get("eta")
+                    if spd and spd > 0:
+                        stage += f" • {format_bytes(spd)}/s"
+                    if eta is not None and eta >= 0:
+                        stage += f" • ETA {format_duration(eta)}"
+                    update_task(task_id, progress=pct, stage=stage)
+                elif st == "finished":
+                    update_task(task_id, progress=93, stage="FFmpeg finishing file...")
 
-            m_pct = progress_re.search(line)
-            m_aria = aria_re.search(line) if not m_pct else None
-            if m_pct:
-                pct = min(92, max(5, int(float(m_pct.group(1)) * 0.92)))
-                size_str = m_pct.group(2)
-                m_spd = speed_re.search(line)
-                m_eta = eta_re.search(line)
-                stage = f"Downloading ({size_str})" if size_str else "Downloading"
-                if m_spd:
-                    stage += f" • {m_spd.group(1)}"
-                if m_eta:
-                    stage += f" • ETA {m_eta.group(1)}"
-                update_task(task_id, progress=pct, stage=stage)
-            elif m_aria:
-                pct = min(92, max(5, int(int(m_aria.group(2)) * 0.92)))
-                stage = f"Downloading {m_aria.group(1)}"
-                m_dl = aria_dl_re.search(line)
-                m_aeta = aria_eta_re.search(line)
-                if m_dl:
-                    stage += f" • {m_dl.group(1)}/s"
-                if m_aeta:
-                    stage += f" • ETA {m_aeta.group(1)}"
-                update_task(task_id, progress=pct, stage=stage)
-            elif "[Merger]" in line or "[ExtractAudio]" in line or "[Metadata]" in line:
-                update_task(task_id, progress=95, stage="FFmpeg finishing file...")
+            def _pp_hook(d):
+                if d.get("status") == "started":
+                    update_task(task_id, progress=95, stage="FFmpeg finishing file...")
 
-        ret = proc.wait()
-        if ret != 0:
-            err = last_lines[-1] if last_lines else f"yt-dlp exited with code {ret}"
-            raise RuntimeError(err)
+            ydl_opts = {
+                "outtmpl": out_template,
+                "noplaylist": True,
+                "playlist_items": "1",
+                "quiet": True,
+                "no_warnings": True,
+                "concurrent_fragment_downloads": 8,
+                "http_chunk_size": 10 * 1024 * 1024,
+                "socket_timeout": 15,
+                "progress_hooks": [_prog_hook],
+                "postprocessor_hooks": [_pp_hook],
+            }
+            postprocessors = []
+
+            if mode == "video":
+                if height and int(height) > 0:
+                    ydl_opts["format"] = f"bestvideo[height<={int(height)}]+bestaudio/best[height<={int(height)}]/best"
+                else:
+                    ydl_opts["format"] = "bestvideo+bestaudio/best"
+                if container in ("mp4", "mkv", "webm"):
+                    ydl_opts["merge_output_format"] = container
+                if embed_tags:
+                    postprocessors.append({"key": "FFmpegMetadata"})
+                    if container in ("mp4", "mkv"):
+                        ydl_opts["writethumbnail"] = True
+                        postprocessors.append({"key": "EmbedThumbnail"})
+            else:
+                safe_id_re = re.compile(r"^[A-Za-z0-9._+-]+$")
+                if audio_format == "original":
+                    if audio_format_id and safe_id_re.match(audio_format_id):
+                        ydl_opts["format"] = audio_format_id
+                    else:
+                        ydl_opts["format"] = "bestaudio/best"
+                elif audio_format == "m4a" and native_m4a_id and safe_id_re.match(native_m4a_id):
+                    ydl_opts["format"] = native_m4a_id
+                else:
+                    ydl_opts["format"] = "bestaudio/best"
+                    postprocessors.append({
+                        "key": "FFmpegExtractAudio",
+                        "preferredcodec": audio_format,
+                        "preferredquality": "0" if audio_format == "mp3" else "5",
+                    })
+                    postprocessors.append({"key": "FFmpegMetadata"})
+
+            if postprocessors:
+                ydl_opts["postprocessors"] = postprocessors
+
+            with _yt_dlp_lib.YoutubeDL(ydl_opts) as ydl:
+                ydl.download([url])
+        else:
+            cmd = [
+                "yt-dlp",
+                "--newline",
+                "--no-playlist",
+                "--playlist-items", "1",
+                "--no-warnings",
+                "-N", "8",
+                "--http-chunk-size", "10M",
+                "-o", out_template,
+            ]
+            if shutil.which("aria2c"):
+                cmd += [
+                    "--downloader", "http:aria2c",
+                    "--downloader", "https:aria2c",
+                    "--downloader-args", "aria2c:-x 16 -s 16 -k 1M --file-allocation=none --summary-interval=1 --console-log-level=warn",
+                ]
+
+            if mode == "video":
+                if height and int(height) > 0:
+                    cmd += ["-f", f"bestvideo[height<={int(height)}]+bestaudio/best[height<={int(height)}]/best"]
+                else:
+                    cmd += ["-f", "bestvideo+bestaudio/best"]
+                if container in ("mp4", "mkv", "webm"):
+                    cmd += ["--merge-output-format", container]
+                if embed_tags:
+                    cmd += ["--embed-metadata"]
+                    if container in ("mp4", "mkv"):
+                        cmd += ["--embed-thumbnail"]
+            else:
+                safe_id_re = re.compile(r"^[A-Za-z0-9._+-]+$")
+                if audio_format == "original":
+                    if audio_format_id and safe_id_re.match(audio_format_id):
+                        cmd += ["-f", audio_format_id]
+                    else:
+                        cmd += ["-f", "bestaudio/best"]
+                elif audio_format == "m4a" and native_m4a_id and safe_id_re.match(native_m4a_id):
+                    cmd += ["-f", native_m4a_id]
+                else:
+                    cmd += ["-f", "bestaudio/best", "-x", "--audio-format", audio_format]
+                    if audio_format == "mp3":
+                        cmd += ["--audio-quality", "0"]
+                    cmd += ["--add-metadata"]
+
+            cmd.append(url)
+            progress_re = re.compile(r"\[download\]\s+(\d+(?:\.\d+)?)%(?:\s+of\s+~?\s*([^\s]+))?")
+            speed_re = re.compile(r"at\s+([^\s]+/s)")
+            eta_re = re.compile(r"ETA\s+([0-9:]+)")
+            aria_re = re.compile(r"([0-9.]+[KMGT]?i?B/[0-9.]+[KMGT]?i?B)\((\d+)%\)")
+            aria_dl_re = re.compile(r"DL:([^\s\]]+)")
+            aria_eta_re = re.compile(r"ETA:([^\s\]]+)")
+
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=clean_subprocess_env())
+            last_lines = []
+            for raw_line in proc.stdout:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                last_lines.append(line)
+                if len(last_lines) > 10:
+                    last_lines.pop(0)
+
+                m_pct = progress_re.search(line)
+                m_aria = aria_re.search(line) if not m_pct else None
+                if m_pct:
+                    pct = min(92, max(5, int(float(m_pct.group(1)) * 0.92)))
+                    size_str = m_pct.group(2)
+                    m_spd = speed_re.search(line)
+                    m_eta = eta_re.search(line)
+                    stage = f"Downloading ({size_str})" if size_str else "Downloading"
+                    if m_spd:
+                        stage += f" • {m_spd.group(1)}"
+                    if m_eta:
+                        stage += f" • ETA {m_eta.group(1)}"
+                    update_task(task_id, progress=pct, stage=stage)
+                elif m_aria:
+                    pct = min(92, max(5, int(int(m_aria.group(2)) * 0.92)))
+                    stage = f"Downloading {m_aria.group(1)}"
+                    m_dl = aria_dl_re.search(line)
+                    m_aeta = aria_eta_re.search(line)
+                    if m_dl:
+                        stage += f" • {m_dl.group(1)}/s"
+                    if m_aeta:
+                        stage += f" • ETA {m_aeta.group(1)}"
+                    update_task(task_id, progress=pct, stage=stage)
+                elif "[Merger]" in line or "[ExtractAudio]" in line or "[Metadata]" in line:
+                    update_task(task_id, progress=95, stage="FFmpeg finishing file...")
+
+            ret = proc.wait()
+            if ret != 0:
+                err = last_lines[-1] if last_lines else f"yt-dlp exited with code {ret}"
+                raise RuntimeError(err)
 
         produced = [
             p for p in job_tmp_dir.iterdir()
@@ -2094,6 +2264,35 @@ HTML_PAGE = r"""<!DOCTYPE html>
       border: 1px solid var(--border);
       flex-shrink: 0;
     }
+    .lib-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+    }
+    .lib-del {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      color: var(--muted);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: all 0.15s ease;
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .lib-del:hover { border-color: rgba(244, 63, 94, 0.45); color: var(--red); background: var(--red-soft); }
+    .lib-del.confirm {
+      width: auto;
+      padding: 0 9px;
+      border-color: rgba(244, 63, 94, 0.6);
+      color: #fecdd3;
+      background: var(--red-soft);
+    }
 
     /* FLOATING MINI NOW-PLAYING BAR */
     .mini-bar {
@@ -2663,8 +2862,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
         btn.disabled = !hasVid;
         const sel = list.find(r => r.height === state.videoHeight) || list[0];
         const sz = sel && sel.sizeText ? ' · ' + sel.sizeText : '';
+        const qLbl = sel ? (sel.height > 0 ? `${sel.height}p` : sel.label) : 'Best';
         lbl.textContent = hasVid
-          ? `Download Video · ${state.videoHeight}p ${state.videoContainer.toUpperCase()}${sz}`
+          ? `Download Video · ${qLbl} ${state.videoContainer.toUpperCase()}${sz}`
           : 'No Video Track';
       }
     }
@@ -2714,7 +2914,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       state.audioFormat = 'original';
       renderAudioOptions();
       renderVideoOptions();
-      setMode('audio');
+      setMode(m.preferVideo ? 'video' : 'audio');
     }
 
     function isAudioFile(name) {
@@ -2885,8 +3085,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     function looksLikeUrl(text) {
       const s = (text || '').trim();
+      if (!s || /\s/.test(s)) return false;
       if (/^https?:\/\//i.test(s)) return true;
-      return /^(www\.)?(youtube\.com|youtu\.be|music\.youtube\.com|soundcloud\.com|bandcamp\.com|instagram\.com|tiktok\.com|vimeo\.com|x\.com|twitter\.com|twitch\.tv|reddit\.com|bilibili\.com|dailymotion\.com)\//i.test(s);
+      return /^([a-z0-9-]+\.)+[a-z]{2,}(\/|\?|#|$)/i.test(s);
     }
 
     function syncInputButtons() {
@@ -3238,18 +3439,26 @@ HTML_PAGE = r"""<!DOCTYPE html>
       const curName = playerState.currentItem ? playerState.currentItem.filename : '';
       list.innerHTML = items.map(item => {
         const isPlaying = item.filename === curName;
+        const enc = encodeURIComponent(item.filename);
         const icon = item.kind === 'video'
           ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9" fill="currentColor"/></svg>'
           : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
         return `
-          <button type="button" class="lib-item ${isPlaying ? 'playing' : ''}" data-fname="${encodeURIComponent(item.filename)}">
-            <div class="lib-thumb">${item.coverUrl ? `<img src="${item.coverUrl}" alt="" loading="lazy" />` : icon}</div>
-            <div class="lib-meta">
-              <div class="lib-title">${escapeHtml(item.title)}</div>
-              <div class="lib-sub">${escapeHtml(item.artist)}${item.sizeText ? ' · ' + item.sizeText : ''}</div>
-            </div>
-            <span class="lib-badge">${isPlaying ? 'PLAYING' : escapeHtml(item.ext)}</span>
-          </button>`;
+          <div class="lib-row">
+            <button type="button" class="lib-item ${isPlaying ? 'playing' : ''}" data-fname="${enc}">
+              <div class="lib-thumb">${item.coverUrl ? `<img src="${item.coverUrl}" alt="" loading="lazy" />` : icon}</div>
+              <div class="lib-meta">
+                <div class="lib-title">${escapeHtml(item.title)}</div>
+                <div class="lib-sub">${escapeHtml(item.artist)}${item.sizeText ? ' · ' + item.sizeText : ''}</div>
+              </div>
+              <span class="lib-badge">${isPlaying ? 'PLAYING' : escapeHtml(item.ext)}</span>
+            </button>
+            <button type="button" class="lib-del" data-del="${enc}" title="Delete from disk">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
+              </svg>
+            </button>
+          </div>`;
       }).join('');
 
       list.querySelectorAll('[data-fname]').forEach(btn => {
@@ -3257,6 +3466,49 @@ HTML_PAGE = r"""<!DOCTYPE html>
           const fname = decodeURIComponent(btn.dataset.fname);
           const idx = playerState.library.findIndex(x => x.filename === fname);
           if (idx >= 0) playLibraryIndex(idx);
+        });
+      });
+
+      list.querySelectorAll('[data-del]').forEach(btn => {
+        btn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          if (!btn.classList.contains('confirm')) {
+            btn.classList.add('confirm');
+            btn.textContent = 'Del?';
+            setTimeout(() => {
+              if (btn.isConnected && btn.classList.contains('confirm')) {
+                btn.classList.remove('confirm');
+                btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
+              }
+            }, 3000);
+            return;
+          }
+          const fname = decodeURIComponent(btn.dataset.del);
+          btn.disabled = true;
+          btn.textContent = '...';
+          try {
+            const res = await fetch('/api/library/delete', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ filename: fname }),
+            });
+            if (res.ok) {
+              if (playerState.currentItem && playerState.currentItem.filename === fname) {
+                audioEl.pause();
+                videoEl.pause();
+                audioEl.removeAttribute('src');
+                videoEl.removeAttribute('src');
+                playerState.currentItem = null;
+                playerState.currentIdx = -1;
+                document.getElementById('np-title').textContent = 'Select a track or video';
+                document.getElementById('np-artist').textContent = 'Your ~/Downloads/OmniFetch library';
+                document.getElementById('np-meta-row').innerHTML = '';
+                document.getElementById('lyrics-section').classList.add('hidden');
+                syncPlayIcons();
+              }
+              await loadLibrary();
+            }
+          } catch (err) {}
         });
       });
     }
@@ -3939,8 +4191,58 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
 
         self.send_json(404, {"error": "Not found"})
 
+    def do_DELETE(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path.startswith("/api/library/"):
+            raw_name = path.split("/api/library/", 1)[1]
+            fpath = resolve_library_file(raw_name)
+            if not fpath:
+                self.send_json(404, {"error": "File not found"})
+                return
+            try:
+                fname = fpath.name
+                fpath.unlink()
+                lrc = fpath.with_suffix(".lrc")
+                if lrc.is_file():
+                    try:
+                        lrc.unlink()
+                    except Exception:
+                        pass
+                with META_CACHE_LOCK:
+                    for k in [k for k in LIBRARY_META_CACHE if k[0] == fname]:
+                        LIBRARY_META_CACHE.pop(k, None)
+                self.send_json(200, {"ok": True, "deleted": fname})
+            except Exception as exc:
+                self.send_json(500, {"error": str(exc)})
+            return
+        self.send_json(404, {"error": "Not found"})
+
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
+
+        if path == "/api/library/delete":
+            try:
+                body = self.read_json()
+                raw_name = (body.get("filename") or "").strip()
+                fpath = resolve_library_file(raw_name)
+                if not fpath:
+                    self.send_json(404, {"error": "File not found"})
+                    return
+                fname = fpath.name
+                fpath.unlink()
+                lrc = fpath.with_suffix(".lrc")
+                if lrc.is_file():
+                    try:
+                        lrc.unlink()
+                    except Exception:
+                        pass
+                with META_CACHE_LOCK:
+                    for k in [k for k in LIBRARY_META_CACHE if k[0] == fname]:
+                        LIBRARY_META_CACHE.pop(k, None)
+                self.send_json(200, {"ok": True, "deleted": fname})
+            except Exception as exc:
+                self.send_json(500, {"error": str(exc)})
+            return
 
         if path == "/api/search":
             try:
