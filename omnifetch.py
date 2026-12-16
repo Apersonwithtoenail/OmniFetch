@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
+import gzip
+import importlib.util
 import json
 import os
 import platform
@@ -29,18 +32,35 @@ try:
 except Exception:
     HAS_MUTAGEN = False
 
-try:
-    import yt_dlp as _yt_dlp_lib
-    HAS_YTDLP_LIB = True
-except Exception:
-    _yt_dlp_lib = None
-    HAS_YTDLP_LIB = False
+_yt_dlp_lib = None
+_yt_dlp_lock = threading.Lock()
+_yt_dlp_loaded = False
+HAS_YTDLP_LIB = importlib.util.find_spec("yt_dlp") is not None
+
+
+def get_ytdlp_lib():
+    """Lazy-load yt_dlp once in RAM (preloaded on a background thread at server startup)."""
+    global _yt_dlp_lib, _yt_dlp_loaded, HAS_YTDLP_LIB
+    if _yt_dlp_loaded:
+        return _yt_dlp_lib
+    with _yt_dlp_lock:
+        if not _yt_dlp_loaded:
+            try:
+                import yt_dlp as _mod
+                _yt_dlp_lib = _mod
+                HAS_YTDLP_LIB = True
+            except Exception:
+                _yt_dlp_lib = None
+                HAS_YTDLP_LIB = False
+            _yt_dlp_loaded = True
+    return _yt_dlp_lib
+
 
 # =============================================================================
 # CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "3.7"
+APP_VERSION = "3.8"
 SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 IS_WINDOWS = SYSTEM_OS == "Windows"
 IS_MAC = SYSTEM_OS == "Darwin"
@@ -86,14 +106,22 @@ def clean_subprocess_env() -> dict:
     return env
 
 
+_DEPS_CACHE = None
+_LAN_IP_CACHE = (0.0, "127.0.0.1")
+_LIB_DIR_CACHE = (None, [])
+
+
 def check_dependencies() -> dict:
-    """Verify yt-dlp, ffmpeg, and mutagen across Windows, macOS, and Linux."""
-    return {
-        "os": SYSTEM_OS,
-        "yt_dlp": HAS_YTDLP_LIB or (shutil.which("yt-dlp") is not None),
-        "ffmpeg": shutil.which("ffmpeg") is not None,
-        "mutagen": HAS_MUTAGEN,
-    }
+    """Verify yt-dlp, ffmpeg, and mutagen across Windows, macOS, and Linux (cached)."""
+    global _DEPS_CACHE
+    if _DEPS_CACHE is None:
+        _DEPS_CACHE = {
+            "os": SYSTEM_OS,
+            "yt_dlp": HAS_YTDLP_LIB or (shutil.which("yt-dlp") is not None),
+            "ffmpeg": shutil.which("ffmpeg") is not None,
+            "mutagen": HAS_MUTAGEN,
+        }
+    return _DEPS_CACHE
 
 
 def parse_clean_metadata(info: dict) -> dict:
@@ -147,7 +175,7 @@ def fetch_lyrics(title: str, artist: str, duration_sec: int = 0) -> tuple[str, s
             params["duration"] = str(int(duration_sec))
         url = "https://lrclib.net/api/get?" + urllib.parse.urlencode(params)
         req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=8) as resp:
+        with urllib.request.urlopen(req, timeout=5) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             plain = (data.get("plainLyrics") or "").strip()
             synced = (data.get("syncedLyrics") or "").strip()
@@ -160,7 +188,7 @@ def fetch_lyrics(title: str, artist: str, duration_sec: int = 0) -> tuple[str, s
         q = f"{artist} {title}".strip() if artist and artist != "Unknown Artist" else title
         url = "https://lrclib.net/api/search?" + urllib.parse.urlencode({"q": q})
         req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=8) as resp:
+        with urllib.request.urlopen(req, timeout=5) as resp:
             items = json.loads(resp.read().decode("utf-8"))
             if isinstance(items, list) and items:
                 best = items[0]
@@ -505,14 +533,21 @@ def open_app_window(url: str):
 
 
 def get_lan_ip() -> str:
-    """Return this machine's local Wi-Fi IP address for phone connections."""
+    """Return this machine's local Wi-Fi IP address for phone connections (cached 60s)."""
+    global _LAN_IP_CACHE
+    now = time.time()
+    if now - _LAN_IP_CACHE[0] < 60:
+        return _LAN_IP_CACHE[1]
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(0.5)
         s.connect(("8.8.8.8", 80))
         ip = s.getsockname()[0]
         s.close()
+        _LAN_IP_CACHE = (now, ip)
         return ip
     except Exception:
+        _LAN_IP_CACHE = (now, "127.0.0.1")
         return "127.0.0.1"
 
 
@@ -631,7 +666,8 @@ def search_media(query: str, limit: int = 8) -> dict:
         if cached and (time.time() - cached[0]) < META_CACHE_TTL:
             return cached[1]
 
-    if HAS_YTDLP_LIB:
+    ytdlp = get_ytdlp_lib()
+    if ytdlp is not None:
         ydl_opts = {
             "quiet": True,
             "no_warnings": True,
@@ -640,7 +676,7 @@ def search_media(query: str, limit: int = 8) -> dict:
             "socket_timeout": 10,
         }
         try:
-            with _yt_dlp_lib.YoutubeDL(ydl_opts) as ydl:
+            with ytdlp.YoutubeDL(ydl_opts) as ydl:
                 data = ydl.extract_info(f"ytsearch{limit}:{q_clean}", download=False) or {}
         except Exception as exc:
             raise RuntimeError(str(exc))
@@ -759,7 +795,8 @@ def inspect_url(url: str) -> dict:
         if cached and (time.time() - cached[0]) < META_CACHE_TTL:
             return cached[1]
 
-    if HAS_YTDLP_LIB:
+    ytdlp = get_ytdlp_lib()
+    if ytdlp is not None:
         ydl_opts = {
             "quiet": True,
             "no_warnings": True,
@@ -769,7 +806,7 @@ def inspect_url(url: str) -> dict:
             "playlist_items": "1",
         }
         try:
-            with _yt_dlp_lib.YoutubeDL(ydl_opts) as ydl:
+            with ytdlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(url, download=False)
         except Exception as exc:
             raise RuntimeError(str(exc))
@@ -788,9 +825,9 @@ def inspect_url(url: str) -> dict:
         entries = [e for e in (info.get("entries") or []) if isinstance(e, dict)]
         if entries:
             first = entries[0]
-            if not first.get("formats") and first.get("url") and first.get("url") != url and HAS_YTDLP_LIB:
+            if not first.get("formats") and first.get("url") and first.get("url") != url and ytdlp is not None:
                 try:
-                    with _yt_dlp_lib.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True, "socket_timeout": 12}) as ydl:
+                    with ytdlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True, "socket_timeout": 12}) as ydl:
                         sub = ydl.extract_info(first["url"], download=False)
                         if sub:
                             first = sub
@@ -1018,7 +1055,8 @@ def run_download_worker(task_id: str, payload: dict):
     update_task(task_id, status="running", progress=5, stage="Starting download...")
 
     try:
-        if HAS_YTDLP_LIB:
+        ytdlp = get_ytdlp_lib()
+        if ytdlp is not None:
             def _prog_hook(d):
                 st = d.get("status")
                 if st == "downloading":
@@ -1091,7 +1129,7 @@ def run_download_worker(task_id: str, payload: dict):
             if postprocessors:
                 ydl_opts["postprocessors"] = postprocessors
 
-            with _yt_dlp_lib.YoutubeDL(ydl_opts) as ydl:
+            with ytdlp.YoutubeDL(ydl_opts) as ydl:
                 ydl.download([url])
         else:
             cmd = [
@@ -1199,14 +1237,15 @@ def run_download_worker(task_id: str, payload: dict):
         extras_badges = []
         if mode == "audio" and embed_tags:
             update_task(task_id, progress=96, stage="Fetching cover art & lyrics...")
-            cover_bytes = fetch_square_cover_art(thumbnail_url, job_tmp_dir)
-            plain_lyr, synced_lyr = ("", "")
-            if embed_lyrics:
-                plain_lyr, synced_lyr = fetch_lyrics(
-                    meta.get("title", ""),
-                    meta.get("artist", ""),
-                    duration_sec,
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                fut_cover = pool.submit(fetch_square_cover_art, thumbnail_url, job_tmp_dir)
+                fut_lyrics = (
+                    pool.submit(fetch_lyrics, meta.get("title", ""), meta.get("artist", ""), duration_sec)
+                    if embed_lyrics
+                    else None
                 )
+                cover_bytes = fut_cover.result()
+                plain_lyr, synced_lyr = fut_lyrics.result() if fut_lyrics else ("", "")
             tag_info = tag_audio_file(
                 staged_file,
                 meta=meta,
@@ -1319,12 +1358,20 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
 
     body {
-      background-image:
+      position: relative;
+      padding: calc(18px + env(safe-area-inset-top)) 16px calc(76px + env(safe-area-inset-bottom));
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      transform: translateZ(0);
+      background:
         radial-gradient(ellipse 75% 42% at 22% -8%, rgba(16, 185, 129, 0.20), transparent 68%),
         radial-gradient(ellipse 60% 38% at 88% 8%, rgba(56, 189, 248, 0.14), transparent 65%),
         radial-gradient(ellipse 55% 40% at 50% 105%, rgba(99, 102, 241, 0.11), transparent 70%);
-      background-attachment: fixed;
-      padding: calc(18px + env(safe-area-inset-top)) 16px calc(72px + env(safe-area-inset-bottom));
     }
 
     .app {
@@ -1410,10 +1457,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
       gap: 10px;
       padding: 10px 14px;
       border-radius: 18px;
-      background: var(--card);
+      background: rgba(18, 22, 32, 0.72);
       background-image: var(--glass-grad);
-      backdrop-filter: blur(12px) saturate(145%);
-      -webkit-backdrop-filter: blur(12px) saturate(145%);
+      backdrop-filter: blur(8px) saturate(135%);
+      -webkit-backdrop-filter: blur(8px) saturate(135%);
       border: 1px solid var(--border);
       box-shadow: var(--shadow);
     }
@@ -1467,13 +1514,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
       gap: 6px;
       padding: 7px 7px 7px 14px;
       border-radius: 18px;
-      background: var(--card);
+      background: rgba(18, 22, 32, 0.74);
       background-image: var(--glass-grad);
-      backdrop-filter: blur(12px) saturate(145%);
-      -webkit-backdrop-filter: blur(12px) saturate(145%);
+      backdrop-filter: blur(8px) saturate(135%);
+      -webkit-backdrop-filter: blur(8px) saturate(135%);
       border: 1px solid var(--border-hi);
       box-shadow: var(--shadow);
-      transition: border-color 0.2s var(--ease), transform 0.2s var(--ease);
+      transition: border-color 0.18s var(--ease), transform 0.18s var(--ease);
     }
     .search-bar:focus-within {
       border-color: var(--accent-border);
@@ -1529,10 +1576,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     .btn-download { width: 100%; height: 48px; border-radius: 13px; font-size: 14.5px; font-weight: 750; }
 
     .welcome {
-      background: var(--card);
+      background: rgba(17, 21, 31, 0.76);
       background-image: var(--glass-grad);
-      backdrop-filter: blur(12px) saturate(145%);
-      -webkit-backdrop-filter: blur(12px) saturate(145%);
       border: 1px solid var(--border);
       border-radius: 22px;
       padding: 34px 22px;
@@ -1576,10 +1621,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     .card {
       position: relative;
       overflow: hidden;
-      background: var(--card);
+      background: rgba(17, 21, 31, 0.78);
       background-image: var(--glass-grad);
-      backdrop-filter: blur(12px) saturate(145%);
-      -webkit-backdrop-filter: blur(12px) saturate(145%);
       border: 1px solid var(--border);
       border-radius: 22px;
       padding: 20px;
@@ -1587,8 +1630,35 @@ HTML_PAGE = r"""<!DOCTYPE html>
       flex-direction: column;
       gap: 16px;
       box-shadow: var(--shadow);
-      animation: fadeUp 0.26s var(--ease);
+      animation: fadeUp 0.22s var(--ease);
     }
+    .skel-line {
+      height: 13px;
+      border-radius: 8px;
+      background: linear-gradient(90deg, rgba(255,255,255,0.04) 25%, rgba(255,255,255,0.10) 50%, rgba(255,255,255,0.04) 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.2s linear infinite;
+    }
+    @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+    .toast-pill {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 120;
+      padding: 9px 14px;
+      border-radius: 12px;
+      background: rgba(18, 24, 34, 0.92);
+      border: 1px solid var(--accent-border);
+      color: var(--accent-2);
+      font-size: 12px;
+      font-weight: 650;
+      box-shadow: 0 14px 36px -12px rgba(0, 0, 0, 0.85);
+      opacity: 0;
+      transform: translate3d(0, 10px, 0);
+      pointer-events: none;
+      transition: opacity 0.2s var(--ease), transform 0.2s var(--ease);
+    }
+    .toast-pill.show { opacity: 1; transform: translate3d(0, 0, 0); }
     @keyframes fadeUp {
       from { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.992); }
       to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
@@ -1608,12 +1678,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     .hero-glow {
       position: absolute;
-      inset: -35px -35px auto -35px;
-      height: 170px;
+      inset: -30px -30px auto -30px;
+      height: 155px;
       background-size: cover;
       background-position: center;
-      filter: blur(55px) saturate(1.5);
-      opacity: 0.22;
+      filter: blur(30px) saturate(1.35);
+      transform: translateZ(0);
+      opacity: 0.20;
       pointer-events: none;
       z-index: 0;
     }
@@ -2423,6 +2494,23 @@ HTML_PAGE = r"""<!DOCTYPE html>
       </div>
     </section>
 
+    <!-- SHIMMER LOADING SKELETON -->
+    <section id="skeleton-card" class="card hidden" aria-busy="true">
+      <div style="display:flex;gap:14px;align-items:center;">
+        <div class="skel-line" style="width:116px;height:68px;border-radius:12px;flex-shrink:0;"></div>
+        <div style="flex:1;display:flex;flex-direction:column;gap:9px;">
+          <div class="skel-line" style="width:76%;height:15px;"></div>
+          <div class="skel-line" style="width:48%;height:11px;"></div>
+          <div class="skel-line" style="width:32%;height:11px;"></div>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
+        <div class="skel-line" style="height:46px;border-radius:12px;"></div>
+        <div class="skel-line" style="height:46px;border-radius:12px;"></div>
+        <div class="skel-line" style="height:46px;border-radius:12px;"></div>
+      </div>
+    </section>
+
     <!-- SEARCH RESULTS CARD -->
     <section id="search-card" class="card hidden">
       <div class="section-label">
@@ -2660,6 +2748,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     </div>
 
   </div>
+
+  <div id="toast-pill" class="toast-pill"></div>
 
   <!-- MULTI-DEVICE & MOBILE MODAL -->
   <div id="devices-modal" class="modal-backdrop hidden">
@@ -2939,10 +3029,35 @@ HTML_PAGE = r"""<!DOCTYPE html>
       a.remove();
     }
 
+    let _toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast-pill');
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(_toastTimer);
+      _toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+    }
+
+    function setLoadingSkeleton(on) {
+      const skel = document.getElementById('skeleton-card');
+      if (!skel) return;
+      skel.classList.toggle('hidden', !on);
+      if (on) {
+        document.getElementById('empty-hint').classList.add('hidden');
+      }
+    }
+
+    function updateTabTitle() {
+      const active = state.jobs.find(j => j.status === 'running');
+      document.title = active ? `${active.progress}% · OmniFetch` : 'OmniFetch';
+    }
+
     function renderJobs() {
       const list = document.getElementById('jobs-list');
       const titleEl = document.getElementById('jobs-title');
       const clearBtn = document.getElementById('btn-clear-done');
+      updateTabTitle();
       const doneCount = state.jobs.filter(j => j.status === 'done' || j.status === 'error').length;
       if (titleEl) {
         titleEl.textContent = state.jobs.length > 0 ? `Downloads (${state.jobs.length})` : 'Downloads';
@@ -3152,6 +3267,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
       errBox.classList.add('hidden');
       btn.disabled = true;
       lbl.innerHTML = '<span class="spin"></span>';
+      document.getElementById('search-card').classList.add('hidden');
+      document.getElementById('media-card').classList.add('hidden');
+      setLoadingSkeleton(true);
       try {
         const res = await fetch('/api/inspect', {
           method: 'POST',
@@ -3161,10 +3279,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Failed to inspect URL');
         state.media = data;
+        setLoadingSkeleton(false);
         document.getElementById('search-card').classList.add('hidden');
         document.getElementById('btn-back-search').classList.toggle('hidden', !(fromSearch && state.searchResults && state.searchResults.length > 0));
         renderMedia();
       } catch (err) {
+        setLoadingSkeleton(false);
         setNotice(errBox, 'err', err.message);
         errBox.classList.remove('hidden');
       } finally {
@@ -3262,6 +3382,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
       btn.disabled = true;
       lbl.innerHTML = '<span class="spin"></span>';
+      document.getElementById('media-card').classList.add('hidden');
+      document.getElementById('search-card').classList.add('hidden');
+      setLoadingSkeleton(true);
       try {
         const res = await fetch('/api/search', {
           method: 'POST',
@@ -3270,8 +3393,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Search failed');
+        setLoadingSkeleton(false);
         renderSearchResults(data.query || raw, data.results || []);
       } catch (err) {
+        setLoadingSkeleton(false);
         setNotice(errBox, 'err', err.message);
         errBox.classList.remove('hidden');
       } finally {
@@ -3321,6 +3446,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         };
         state.jobs.unshift(job);
         renderJobs();
+        showToast('Download started');
         if (window.innerWidth < 1020) {
           document.getElementById('jobs-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
@@ -3507,6 +3633,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
                 syncPlayIcons();
               }
               await loadLibrary();
+              showToast('Deleted from library');
             }
           } catch (err) {}
         });
@@ -3713,8 +3840,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
       else el.pause();
     }
 
+    let _lastTimeUi = 0;
     audioEl.addEventListener('timeupdate', () => {
       if (!isFinite(audioEl.duration)) return;
+      const now = performance.now();
+      if (now - _lastTimeUi < 120) return;
+      _lastTimeUi = now;
       seekBar.value = (audioEl.currentTime / audioEl.duration) * 100;
       document.getElementById('time-cur').textContent = fmtTime(audioEl.currentTime);
       document.getElementById('time-dur').textContent = fmtTime(audioEl.duration);
@@ -3786,7 +3917,25 @@ HTML_PAGE = r"""<!DOCTYPE html>
     document.getElementById('mini-next').addEventListener('click', () => playNext(false));
 
     document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setAppView('downloader');
+        urlInput.focus();
+        urlInput.select();
+        return;
+      }
+      if (e.key === 'Escape') {
+        document.getElementById('devices-modal').classList.add('hidden');
+        if (document.activeElement === urlInput) urlInput.blur();
+        return;
+      }
       if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+      if (e.key === '/') {
+        e.preventDefault();
+        setAppView('downloader');
+        urlInput.focus();
+        return;
+      }
       if (!playerState.currentItem) return;
       if (e.code === 'Space') {
         e.preventDefault();
@@ -3911,8 +4060,15 @@ def extract_media_meta(fpath: Path, want_cover: bool = False, want_lyrics: bool 
 
 
 def list_library_items() -> list[dict]:
-    """Scan DOWNLOAD_DIR and return all playable audio & video files sorted newest first."""
+    """Scan DOWNLOAD_DIR and return all playable audio & video files sorted newest first (dir-mtime cached)."""
+    global _LIB_DIR_CACHE
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        dir_mtime = DOWNLOAD_DIR.stat().st_mtime_ns
+        if _LIB_DIR_CACHE[0] == dir_mtime:
+            return _LIB_DIR_CACHE[1]
+    except OSError:
+        dir_mtime = None
     files = []
     for p in DOWNLOAD_DIR.iterdir():
         if not p.is_file() or p.name.startswith("."):
@@ -3959,7 +4115,13 @@ def list_library_items() -> list[dict]:
             "coverUrl": f"/api/library/cover/{enc_name}" if meta["hasCover"] else "",
             "lyricsUrl": f"/api/library/lyrics/{enc_name}",
         })
+    if dir_mtime is not None:
+        _LIB_DIR_CACHE = (dir_mtime, items)
     return items
+
+
+HTML_BYTES = HTML_PAGE.replace("__APP_VERSION__", APP_VERSION).encode("utf-8")
+HTML_GZIP = gzip.compress(HTML_BYTES, compresslevel=6)
 
 
 # =============================================================================
@@ -4046,9 +4208,14 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == "/" or path == "/index.html":
-            body = HTML_PAGE.replace("__APP_VERSION__", APP_VERSION).encode("utf-8")
+            accept_enc = (self.headers.get("Accept-Encoding") or "").lower()
+            use_gzip = "gzip" in accept_enc
+            body = HTML_GZIP if use_gzip else HTML_BYTES
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            if use_gzip:
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Vary", "Accept-Encoding")
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -4363,6 +4530,10 @@ def start_server(bind_host: str = "0.0.0.0", no_browser: bool = False):
     if server is None:
         raise RuntimeError("Could not bind to a local port.")
 
+    # Pre-load yt_dlp silently in background so startup window opens instantly
+    if HAS_YTDLP_LIB:
+        threading.Thread(target=get_ytdlp_lib, daemon=True).start()
+
     local_url = f"http://127.0.0.1:{port}"
     lan_url = f"http://{get_lan_ip()}:{port}"
     deps = check_dependencies()
@@ -4377,7 +4548,7 @@ def start_server(bind_host: str = "0.0.0.0", no_browser: bool = False):
     print("==================================================\n")
 
     if not no_browser:
-        threading.Timer(0.5, lambda: open_app_window(local_url)).start()
+        threading.Timer(0.15, lambda: open_app_window(local_url)).start()
 
     try:
         server.serve_forever()
