@@ -60,7 +60,7 @@ def get_ytdlp_lib():
 # CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "3.9.1"
+APP_VERSION = "3.9.2"
 SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 IS_WINDOWS = SYSTEM_OS == "Windows"
 IS_MAC = SYSTEM_OS == "Darwin"
@@ -2928,7 +2928,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
       <div class="notice" style="flex-direction:column;gap:8px;">
         <div style="display:flex;align-items:center;justify-content:space-between;width:100%;gap:10px;flex-wrap:wrap;">
-          <strong style="font-size:12.5px;">Browser Cookies (Age-Restricted / Sign-In)</strong>
+          <strong style="font-size:12.5px;">18+ / Sign-In Cookies</strong>
           <select id="cookies-select" style="background:#0e0e14;color:var(--text);border:1px solid var(--border-hi);border-radius:8px;padding:4px 8px;font-size:12px;outline:none;">
             <option value="">Off</option>
           </select>
@@ -2940,7 +2940,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           </label>
           <span id="cookies-file-status" style="font-size:11px;color:var(--text-2);">Best for Brave/Chromium on Linux</span>
         </div>
-        <span style="font-size:11px;color:var(--text-2);">On Linux, Brave &amp; Chromium lock cookies in the keyring. Export <code>cookies.txt</code> once using the <em>Get cookies.txt LOCALLY</em> extension and import it here. Stored locally only.</span>
+        <span style="font-size:11px;color:var(--text-2);">Firefox works directly. For Brave/Chromium on Linux, export <code>cookies.txt</code> once with <em>Get cookies.txt LOCALLY</em>. Stored locally only.</span>
       </div>
 
       <div class="notice">
@@ -3534,29 +3534,38 @@ HTML_PAGE = r"""<!DOCTYPE html>
         const data = await res.json();
         if (!res.ok) {
           setLoadingSkeleton(false);
-          const msg = data.error || 'Failed to inspect URL';
-          setNotice(errBox, 'err', escapeHtml(msg));
+          const rawMsg = data.error || 'Failed to inspect URL';
           if (data.needsCookies) {
+            const isAge = /age|confirm your age|18\+|inappropriate/i.test(rawMsg);
+            const isShowOrList = /\/(show|playlist)\b|list=/i.test(url);
+            const targetWord = isShowOrList ? 'playlist / show' : 'video';
+            const titleText = isAge
+              ? `18+ Age-Restricted ${isShowOrList ? 'Playlist' : 'Video'}`
+              : 'Sign-In Required';
+            const bodyText = isAge
+              ? `YouTube marked this ${targetWord} as 18+ (age-restricted), so it requires a signed-in, age-verified account to fetch.`
+              : `This ${targetWord} requires a signed-in account to fetch.`;
+            setNotice(errBox, 'warn', `<strong>${escapeHtml(titleText)}</strong><br/>${escapeHtml(bodyText)}`);
             const browsers = (data.availableBrowsers && data.availableBrowsers.length)
               ? data.availableBrowsers
-              : (state.availableBrowsers.length ? state.availableBrowsers : ['brave', 'firefox', 'chrome']);
+              : (state.availableBrowsers.length ? state.availableBrowsers : ['firefox', 'brave', 'chrome']);
             const row = document.createElement('div');
-            row.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center;';
+            row.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:9px;align-items:center;';
             const importBtn = document.createElement('button');
             importBtn.type = 'button';
             importBtn.className = 'clear-done-btn';
-            importBtn.style.cssText = 'color:#fde68a;border-color:rgba(245,158,11,0.5);background:rgba(245,158,11,0.14);padding:5px 10px;font-size:11.5px;';
-            importBtn.textContent = 'Import cookies.txt (recommended)';
+            importBtn.style.cssText = 'color:#04130d;border-color:rgba(52,211,153,0.8);background:#34d399;padding:5px 11px;font-size:11.5px;font-weight:700;';
+            importBtn.textContent = 'Import cookies.txt';
             importBtn.addEventListener('click', () => {
-              document.getElementById('devices-modal').classList.remove('hidden');
+              document.getElementById('cookies-file-input').click();
             });
             row.appendChild(importBtn);
             browsers.forEach(b => {
               const rbtn = document.createElement('button');
               rbtn.type = 'button';
               rbtn.className = 'clear-done-btn';
-              rbtn.style.cssText = 'color:#a7f3d0;border-color:rgba(52,211,153,0.45);background:rgba(16,185,129,0.16);padding:5px 10px;font-size:11.5px;';
-              rbtn.textContent = `Retry with ${b.charAt(0).toUpperCase() + b.slice(1)}`;
+              rbtn.style.cssText = 'color:#fde68a;border-color:rgba(245,158,11,0.45);background:rgba(245,158,11,0.12);padding:5px 10px;font-size:11.5px;';
+              rbtn.textContent = `Try ${b.charAt(0).toUpperCase() + b.slice(1)}`;
               rbtn.addEventListener('click', async () => {
                 await saveCookiesBrowser(b);
                 inspectTargetUrl(url, fromSearch, b);
@@ -3564,6 +3573,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
               row.appendChild(rbtn);
             });
             errBox.querySelector('span').appendChild(row);
+          } else {
+            const cleanMsg = rawMsg.replace(/\.?\s*See https?:\/\/\S+/gi, '').replace(/\.?\s*Also see https?:\/\/\S+/gi, '').trim();
+            setNotice(errBox, 'err', escapeHtml(cleanMsg));
           }
           errBox.classList.remove('hidden');
           return;
