@@ -60,7 +60,7 @@ def get_ytdlp_lib():
 # CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "3.9.4"
+APP_VERSION = "3.9.5"
 SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 IS_WINDOWS = SYSTEM_OS == "Windows"
 IS_MAC = SYSTEM_OS == "Darwin"
@@ -121,6 +121,41 @@ def _default_js_runtimes() -> dict:
         if shutil.which(rt):
             return {rt: {}}
     return {}
+
+
+def _default_remote_components() -> list[str]:
+    """Enable ejs:github fallback only when yt-dlp-ejs is not installed locally."""
+    if importlib.util.find_spec("yt_dlp_ejs") is None:
+        return ["ejs:github"]
+    return []
+
+
+def normalize_media_url(url: str) -> str:
+    """Convert YouTube /show/VLPL... URLs (which 404 in yt-dlp) into direct watch or playlist URLs."""
+    raw = (url or "").strip()
+    try:
+        parsed = urllib.parse.urlparse(raw)
+        host = (parsed.netloc or "").lower()
+        if host.endswith("youtube.com"):
+            m_show = re.match(r"^/show/(?:VL)?(PL[A-Za-z0-9_-]+)/?$", parsed.path)
+            if m_show:
+                playlist_id = m_show.group(1)
+                qs = urllib.parse.parse_qs(parsed.query)
+                sbp_vals = qs.get("sbp") or []
+                if sbp_vals:
+                    sbp = sbp_vals[0]
+                    pad = "=" * ((4 - len(sbp) % 4) % 4)
+                    try:
+                        decoded = base64.urlsafe_b64decode(sbp + pad)
+                        m_vid = re.search(rb"\x2a\x0b([A-Za-z0-9_-]{11})", decoded)
+                        if m_vid:
+                            return f"https://www.youtube.com/watch?v={m_vid.group(1).decode('ascii')}"
+                    except Exception:
+                        pass
+                return f"https://www.youtube.com/playlist?list={playlist_id}"
+    except Exception:
+        pass
+    return raw
 
 
 def detect_installed_browsers() -> list[str]:
@@ -894,6 +929,7 @@ def inspect_url(url: str, cookies_browser: str | None = None) -> dict:
     if not deps["yt_dlp"]:
         raise RuntimeError("yt-dlp is not installed on this server/machine.")
 
+    url = normalize_media_url(url)
     settings = load_settings()
     use_cookie_file = (cookies_browser == "__file__") or (cookies_browser is None and settings.get("useCookiesFile") and COOKIES_TXT_PATH.is_file())
     cb = ""
@@ -921,6 +957,9 @@ def inspect_url(url: str, cookies_browser: str | None = None) -> dict:
         js_rt = _default_js_runtimes()
         if js_rt:
             ydl_opts["js_runtimes"] = js_rt
+        remote_comps = _default_remote_components()
+        if remote_comps:
+            ydl_opts["remote_components"] = remote_comps
         if use_cookie_file and COOKIES_TXT_PATH.is_file():
             ydl_opts["cookiefile"] = str(COOKIES_TXT_PATH)
         elif cb:
@@ -937,6 +976,8 @@ def inspect_url(url: str, cookies_browser: str | None = None) -> dict:
         js_rt = _default_js_runtimes()
         if js_rt:
             cmd += ["--js-runtimes", next(iter(js_rt.keys()))]
+        for rc in _default_remote_components():
+            cmd += ["--remote-components", rc]
         if use_cookie_file and COOKIES_TXT_PATH.is_file():
             cmd += ["--cookies", str(COOKIES_TXT_PATH)]
         elif cb:
@@ -959,6 +1000,9 @@ def inspect_url(url: str, cookies_browser: str | None = None) -> dict:
                     js_rt = _default_js_runtimes()
                     if js_rt:
                         sub_opts["js_runtimes"] = js_rt
+                    remote_comps = _default_remote_components()
+                    if remote_comps:
+                        sub_opts["remote_components"] = remote_comps
                     if use_cookie_file and COOKIES_TXT_PATH.is_file():
                         sub_opts["cookiefile"] = str(COOKIES_TXT_PATH)
                     elif cb:
@@ -1173,7 +1217,7 @@ def run_download_worker(task_id: str, payload: dict):
     job_tmp_dir = TMP_ROOT / task_id
     job_tmp_dir.mkdir(parents=True, exist_ok=True)
 
-    url = payload.get("url", "").strip()
+    url = normalize_media_url(payload.get("url", "").strip())
     mode = payload.get("mode", "audio")
     height = payload.get("height")
     container = (payload.get("container") or "mp4").lower()
@@ -1186,6 +1230,7 @@ def run_download_worker(task_id: str, payload: dict):
     thumbnail_url = (payload.get("thumbnail") or "").strip()
     duration_sec = int(payload.get("durationSec") or 0)
     meta = payload.get("meta") or {}
+    url = normalize_media_url(url)
     settings = load_settings()
     req_cb = payload.get("cookiesBrowser")
     use_cookie_file = (req_cb == "__file__") or (req_cb is None and settings.get("useCookiesFile") and COOKIES_TXT_PATH.is_file())
@@ -1241,6 +1286,9 @@ def run_download_worker(task_id: str, payload: dict):
             js_rt = _default_js_runtimes()
             if js_rt:
                 ydl_opts["js_runtimes"] = js_rt
+            remote_comps = _default_remote_components()
+            if remote_comps:
+                ydl_opts["remote_components"] = remote_comps
             if use_cookie_file and COOKIES_TXT_PATH.is_file():
                 ydl_opts["cookiefile"] = str(COOKIES_TXT_PATH)
             elif cb:
@@ -1296,6 +1344,8 @@ def run_download_worker(task_id: str, payload: dict):
             js_rt = _default_js_runtimes()
             if js_rt:
                 cmd += ["--js-runtimes", next(iter(js_rt.keys()))]
+            for rc in _default_remote_components():
+                cmd += ["--remote-components", rc]
             if use_cookie_file and COOKIES_TXT_PATH.is_file():
                 cmd += ["--cookies", str(COOKIES_TXT_PATH)]
             elif cb:
@@ -3551,7 +3601,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
             const bodyText = isAge
               ? `YouTube marked this ${targetWord} as 18+ (age-restricted), so it requires a signed-in, age-verified account to fetch.`
               : `This ${targetWord} requires a signed-in account to fetch.`;
-            setNotice(errBox, 'warn', `<strong>${escapeHtml(titleText)}</strong><br/>${escapeHtml(bodyText)}`);
+            const cleanRaw = rawMsg.replace(/\.?\s*See https?:\/\/\S+/gi, '').replace(/\.?\s*Also see https?:\/\/\S+/gi, '').trim();
+            const activeSource = data.cookiesBrowser || (state.useCookiesFile ? 'cookies.txt' : '');
+            const hintLine = activeSource ? ` (Tried with ${escapeHtml(activeSource)} cookies.)` : '';
+            setNotice(errBox, 'warn', `<strong>${escapeHtml(titleText)}</strong><br/>${escapeHtml(bodyText)}${hintLine}<div style="margin-top:4px;font-size:11px;opacity:0.72;word-break:break-word;">${escapeHtml(cleanRaw)}</div>`);
             const browsers = (data.availableBrowsers && data.availableBrowsers.length)
               ? data.availableBrowsers
               : (state.availableBrowsers.length ? state.availableBrowsers : ['firefox', 'brave', 'chrome']);
