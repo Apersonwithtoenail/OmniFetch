@@ -60,7 +60,7 @@ def get_ytdlp_lib():
 # CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "3.9.2"
+APP_VERSION = "3.9.3"
 SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 IS_WINDOWS = SYSTEM_OS == "Windows"
 IS_MAC = SYSTEM_OS == "Darwin"
@@ -3504,7 +3504,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
         state.hasCookiesFile = true;
         state.cookiesBrowser = '';
         renderCookiesSelect();
-        showToast('Imported cookies.txt! Retry your link now.');
+        showToast('Imported cookies.txt! Retrying link...');
+        const curUrl = urlInput.value.trim();
+        if (curUrl && looksLikeUrl(curUrl)) {
+          inspectTargetUrl(curUrl, false, '__file__');
+        }
       } catch (err) {
         showToast(err.message);
       } finally {
@@ -3551,11 +3555,40 @@ HTML_PAGE = r"""<!DOCTYPE html>
               : (state.availableBrowsers.length ? state.availableBrowsers : ['firefox', 'brave', 'chrome']);
             const row = document.createElement('div');
             row.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:9px;align-items:center;';
+            const autoBtn = document.createElement('button');
+            autoBtn.type = 'button';
+            autoBtn.className = 'clear-done-btn';
+            autoBtn.style.cssText = 'color:#04130d;border-color:rgba(52,211,153,0.8);background:#34d399;padding:5px 11px;font-size:11.5px;font-weight:700;';
+            autoBtn.textContent = 'Auto-grab cookies.txt from Downloads';
+            autoBtn.addEventListener('click', async () => {
+              autoBtn.disabled = true;
+              autoBtn.textContent = 'Checking...';
+              try {
+                const ar = await fetch('/api/cookies/auto-find', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+                const ad = await ar.json();
+                if (!ar.ok) {
+                  showToast(ad.error || 'No cookies.txt found in Downloads');
+                  autoBtn.disabled = false;
+                  autoBtn.textContent = 'Auto-grab cookies.txt from Downloads';
+                  return;
+                }
+                state.useCookiesFile = true;
+                state.hasCookiesFile = true;
+                state.cookiesBrowser = '';
+                renderCookiesSelect();
+                showToast(`Imported ${ad.source} — retrying!`);
+                inspectTargetUrl(url, fromSearch, '__file__');
+              } catch (e) {
+                autoBtn.disabled = false;
+                autoBtn.textContent = 'Auto-grab cookies.txt from Downloads';
+              }
+            });
+            row.appendChild(autoBtn);
             const importBtn = document.createElement('button');
             importBtn.type = 'button';
             importBtn.className = 'clear-done-btn';
-            importBtn.style.cssText = 'color:#04130d;border-color:rgba(52,211,153,0.8);background:#34d399;padding:5px 11px;font-size:11.5px;font-weight:700;';
-            importBtn.textContent = 'Import cookies.txt';
+            importBtn.style.cssText = 'color:#a7f3d0;border-color:rgba(52,211,153,0.45);background:rgba(16,185,129,0.14);padding:5px 11px;font-size:11.5px;font-weight:600;';
+            importBtn.textContent = 'Pick file';
             importBtn.addEventListener('click', () => {
               document.getElementById('cookies-file-input').click();
             });
@@ -4727,6 +4760,42 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
                     return
                 res = search_media(query)
                 self.send_json(200, res)
+            except Exception as exc:
+                self.send_json(400, {"error": str(exc)})
+            return
+
+        if path == "/api/cookies/auto-find":
+            try:
+                dl_dir = Path.home() / "Downloads"
+                candidates = []
+                if dl_dir.is_dir():
+                    for p in dl_dir.iterdir():
+                        if p.is_file() and p.suffix.lower() == ".txt" and "cookie" in p.name.lower():
+                            try:
+                                candidates.append((p.stat().st_mtime, p))
+                            except OSError:
+                                pass
+                if not candidates:
+                    self.send_json(404, {"error": "No *cookies*.txt file found in ~/Downloads yet."})
+                    return
+                candidates.sort(key=lambda x: x[0], reverse=True)
+                newest = candidates[0][1]
+                content = newest.read_text(encoding="utf-8", errors="ignore")
+                if not content.strip() or ("youtube.com" not in content and "google.com" not in content and "# Netscape" not in content and "\t" not in content):
+                    self.send_json(400, {"error": f"{newest.name} doesn't look like a Netscape cookies.txt file."})
+                    return
+                SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
+                COOKIES_TXT_PATH.write_text(content, encoding="utf-8")
+                saved = save_settings({"useCookiesFile": True})
+                with META_CACHE_LOCK:
+                    META_CACHE.clear()
+                self.send_json(200, {
+                    "ok": True,
+                    "source": newest.name,
+                    "useCookiesFile": True,
+                    "hasCookiesFile": True,
+                    "cookiesBrowser": saved["cookiesBrowser"],
+                })
             except Exception as exc:
                 self.send_json(400, {"error": str(exc)})
             return
