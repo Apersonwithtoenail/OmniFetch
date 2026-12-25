@@ -60,7 +60,7 @@ def get_ytdlp_lib():
 # CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "3.9"
+APP_VERSION = "3.9.1"
 SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 IS_WINDOWS = SYSTEM_OS == "Windows"
 IS_MAC = SYSTEM_OS == "Darwin"
@@ -78,6 +78,7 @@ TASKS_LOCK = threading.Lock()
 
 SETTINGS_DIR = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "omnifetch"
 SETTINGS_PATH = SETTINGS_DIR / "settings.json"
+COOKIES_TXT_PATH = SETTINGS_DIR / "cookies.txt"
 ALLOWED_COOKIE_BROWSERS = ("brave", "firefox", "chrome", "chromium", "edge", "opera", "vivaldi", "safari")
 
 
@@ -87,10 +88,13 @@ def load_settings() -> dict:
             data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 cb = str(data.get("cookiesBrowser") or "").strip().lower()
-                return {"cookiesBrowser": cb if cb in ALLOWED_COOKIE_BROWSERS else ""}
+                return {
+                    "cookiesBrowser": cb if cb in ALLOWED_COOKIE_BROWSERS else "",
+                    "useCookiesFile": bool(data.get("useCookiesFile", False)) and COOKIES_TXT_PATH.is_file(),
+                }
     except Exception:
         pass
-    return {"cookiesBrowser": ""}
+    return {"cookiesBrowser": "", "useCookiesFile": False}
 
 
 def save_settings(updates: dict) -> dict:
@@ -98,12 +102,25 @@ def save_settings(updates: dict) -> dict:
     if "cookiesBrowser" in updates:
         cb = str(updates.get("cookiesBrowser") or "").strip().lower()
         cur["cookiesBrowser"] = cb if cb in ALLOWED_COOKIE_BROWSERS else ""
+        if cur["cookiesBrowser"]:
+            cur["useCookiesFile"] = False
+    if "useCookiesFile" in updates:
+        cur["useCookiesFile"] = bool(updates.get("useCookiesFile")) and COOKIES_TXT_PATH.is_file()
+        if cur["useCookiesFile"]:
+            cur["cookiesBrowser"] = ""
     try:
         SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
         SETTINGS_PATH.write_text(json.dumps(cur, indent=2), encoding="utf-8")
     except Exception:
         pass
     return cur
+
+
+def _default_js_runtimes() -> dict:
+    for rt in ("deno", "node", "bun"):
+        if shutil.which(rt):
+            return {rt: {}}
+    return {}
 
 
 def detect_installed_browsers() -> list[str]:
@@ -875,10 +892,14 @@ def inspect_url(url: str, cookies_browser: str | None = None) -> dict:
     if not deps["yt_dlp"]:
         raise RuntimeError("yt-dlp is not installed on this server/machine.")
 
-    cb = (cookies_browser if cookies_browser is not None else load_settings().get("cookiesBrowser") or "").strip().lower()
-    if cb not in ALLOWED_COOKIE_BROWSERS:
-        cb = ""
-    cache_key = (url, cb)
+    settings = load_settings()
+    use_cookie_file = (cookies_browser == "__file__") or (cookies_browser is None and settings.get("useCookiesFile") and COOKIES_TXT_PATH.is_file())
+    cb = ""
+    if not use_cookie_file:
+        cb = (cookies_browser if cookies_browser is not None else settings.get("cookiesBrowser") or "").strip().lower()
+        if cb not in ALLOWED_COOKIE_BROWSERS:
+            cb = ""
+    cache_key = (url, "__file__" if use_cookie_file else cb)
 
     with META_CACHE_LOCK:
         cached = META_CACHE.get(cache_key)
@@ -895,7 +916,12 @@ def inspect_url(url: str, cookies_browser: str | None = None) -> dict:
             "socket_timeout": 12,
             "playlist_items": "1",
         }
-        if cb:
+        js_rt = _default_js_runtimes()
+        if js_rt:
+            ydl_opts["js_runtimes"] = js_rt
+        if use_cookie_file and COOKIES_TXT_PATH.is_file():
+            ydl_opts["cookiefile"] = str(COOKIES_TXT_PATH)
+        elif cb:
             ydl_opts["cookiesfrombrowser"] = (cb,)
         try:
             with ytdlp.YoutubeDL(ydl_opts) as ydl:
@@ -906,7 +932,12 @@ def inspect_url(url: str, cookies_browser: str | None = None) -> dict:
             raise RuntimeError("Could not extract media info from this link.")
     else:
         cmd = ["yt-dlp", "--dump-single-json", "--no-playlist", "--no-warnings", "--playlist-items", "1"]
-        if cb:
+        js_rt = _default_js_runtimes()
+        if js_rt:
+            cmd += ["--js-runtimes", next(iter(js_rt.keys()))]
+        if use_cookie_file and COOKIES_TXT_PATH.is_file():
+            cmd += ["--cookies", str(COOKIES_TXT_PATH)]
+        elif cb:
             cmd += ["--cookies-from-browser", cb]
         cmd.append(url)
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45, env=clean_subprocess_env())
@@ -923,7 +954,12 @@ def inspect_url(url: str, cookies_browser: str | None = None) -> dict:
             if not first.get("formats") and first.get("url") and first.get("url") != url and ytdlp is not None:
                 try:
                     sub_opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True, "socket_timeout": 12}
-                    if cb:
+                    js_rt = _default_js_runtimes()
+                    if js_rt:
+                        sub_opts["js_runtimes"] = js_rt
+                    if use_cookie_file and COOKIES_TXT_PATH.is_file():
+                        sub_opts["cookiefile"] = str(COOKIES_TXT_PATH)
+                    elif cb:
                         sub_opts["cookiesfrombrowser"] = (cb,)
                     with ytdlp.YoutubeDL(sub_opts) as ydl:
                         sub = ydl.extract_info(first["url"], download=False)
@@ -1148,9 +1184,14 @@ def run_download_worker(task_id: str, payload: dict):
     thumbnail_url = (payload.get("thumbnail") or "").strip()
     duration_sec = int(payload.get("durationSec") or 0)
     meta = payload.get("meta") or {}
-    cb = str(payload.get("cookiesBrowser") if payload.get("cookiesBrowser") is not None else load_settings().get("cookiesBrowser") or "").strip().lower()
-    if cb not in ALLOWED_COOKIE_BROWSERS:
-        cb = ""
+    settings = load_settings()
+    req_cb = payload.get("cookiesBrowser")
+    use_cookie_file = (req_cb == "__file__") or (req_cb is None and settings.get("useCookiesFile") and COOKIES_TXT_PATH.is_file())
+    cb = ""
+    if not use_cookie_file:
+        cb = str(req_cb if req_cb is not None else settings.get("cookiesBrowser") or "").strip().lower()
+        if cb not in ALLOWED_COOKIE_BROWSERS:
+            cb = ""
 
     out_template = str(job_tmp_dir / "%(title).120B.%(ext)s")
     update_task(task_id, status="running", progress=5, stage="Starting download...")
@@ -1195,7 +1236,12 @@ def run_download_worker(task_id: str, payload: dict):
                 "progress_hooks": [_prog_hook],
                 "postprocessor_hooks": [_pp_hook],
             }
-            if cb:
+            js_rt = _default_js_runtimes()
+            if js_rt:
+                ydl_opts["js_runtimes"] = js_rt
+            if use_cookie_file and COOKIES_TXT_PATH.is_file():
+                ydl_opts["cookiefile"] = str(COOKIES_TXT_PATH)
+            elif cb:
                 ydl_opts["cookiesfrombrowser"] = (cb,)
             postprocessors = []
 
@@ -1245,7 +1291,12 @@ def run_download_worker(task_id: str, payload: dict):
                 "--http-chunk-size", "10M",
                 "-o", out_template,
             ]
-            if cb:
+            js_rt = _default_js_runtimes()
+            if js_rt:
+                cmd += ["--js-runtimes", next(iter(js_rt.keys()))]
+            if use_cookie_file and COOKIES_TXT_PATH.is_file():
+                cmd += ["--cookies", str(COOKIES_TXT_PATH)]
+            elif cb:
                 cmd += ["--cookies-from-browser", cb]
             if shutil.which("aria2c"):
                 cmd += [
@@ -2876,13 +2927,20 @@ HTML_PAGE = r"""<!DOCTYPE html>
       </div>
 
       <div class="notice" style="flex-direction:column;gap:8px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;width:100%;gap:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;width:100%;gap:10px;flex-wrap:wrap;">
           <strong style="font-size:12.5px;">Browser Cookies (Age-Restricted / Sign-In)</strong>
           <select id="cookies-select" style="background:#0e0e14;color:var(--text);border:1px solid var(--border-hi);border-radius:8px;padding:4px 8px;font-size:12px;outline:none;">
             <option value="">Off</option>
           </select>
         </div>
-        <span style="font-size:11.5px;color:var(--text-2);">Use your logged-in browser session locally to unlock age-restricted or sign-in-required YouTube/Instagram links. Cookies never leave your machine.</span>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <label class="clear-done-btn" style="cursor:pointer;color:#a7f3d0;border-color:rgba(52,211,153,0.45);background:rgba(16,185,129,0.14);padding:4px 10px;">
+            Import cookies.txt
+            <input id="cookies-file-input" type="file" accept=".txt,text/plain" style="display:none;" />
+          </label>
+          <span id="cookies-file-status" style="font-size:11px;color:var(--text-2);">Best for Brave/Chromium on Linux</span>
+        </div>
+        <span style="font-size:11px;color:var(--text-2);">On Linux, Brave &amp; Chromium lock cookies in the keyring. Export <code>cookies.txt</code> once using the <em>Get cookies.txt LOCALLY</em> extension and import it here. Stored locally only.</span>
       </div>
 
       <div class="notice">
@@ -2906,6 +2964,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
       isMobile: /Android|iPhone|iPad|iPod/i.test(navigator.userAgent),
       isIOS: /iPhone|iPad|iPod/i.test(navigator.userAgent),
       cookiesBrowser: '',
+      useCookiesFile: false,
+      hasCookiesFile: false,
       availableBrowsers: [],
     };
 
@@ -2943,6 +3003,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
           document.getElementById('btn-open-folder').classList.add('hidden');
         }
         state.cookiesBrowser = data.cookiesBrowser || '';
+        state.useCookiesFile = !!data.useCookiesFile;
+        state.hasCookiesFile = !!data.hasCookiesFile;
         state.availableBrowsers = data.availableBrowsers || [];
         renderCookiesSelect();
         if (!data.deps.yt_dlp || !data.deps.ffmpeg) {
@@ -3381,34 +3443,73 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     function renderCookiesSelect() {
       const sel = document.getElementById('cookies-select');
+      const statusEl = document.getElementById('cookies-file-status');
+      if (statusEl) {
+        statusEl.textContent = state.useCookiesFile
+          ? 'Active: using imported cookies.txt'
+          : (state.hasCookiesFile ? 'cookies.txt imported (click dropdown to use)' : 'Best for Brave/Chromium on Linux');
+      }
       if (!sel) return;
       const all = state.availableBrowsers.length > 0
         ? state.availableBrowsers
         : ['brave', 'firefox', 'chrome', 'chromium', 'edge'];
-      const opts = ['<option value="">Off</option>'].concat(
-        all.map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b.charAt(0).toUpperCase() + b.slice(1))}</option>`)
-      );
+      const opts = ['<option value="">Off</option>'];
+      if (state.hasCookiesFile) {
+        opts.push('<option value="__file__">cookies.txt (imported)</option>');
+      }
+      all.forEach(b => {
+        opts.push(`<option value="${escapeHtml(b)}">${escapeHtml(b.charAt(0).toUpperCase() + b.slice(1))}</option>`);
+      });
       sel.innerHTML = opts.join('');
-      sel.value = state.cookiesBrowser || '';
+      sel.value = state.useCookiesFile ? '__file__' : (state.cookiesBrowser || '');
     }
 
     async function saveCookiesBrowser(browser) {
+      const payload = browser === '__file__'
+        ? { useCookiesFile: true }
+        : { cookiesBrowser: browser || '', useCookiesFile: false };
       const res = await fetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cookiesBrowser: browser || '' }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (res.ok) {
         state.cookiesBrowser = data.cookiesBrowser || '';
+        state.useCookiesFile = !!data.useCookiesFile;
+        state.hasCookiesFile = !!data.hasCookiesFile;
         if (data.availableBrowsers) state.availableBrowsers = data.availableBrowsers;
         renderCookiesSelect();
-        showToast(state.cookiesBrowser ? `Cookies enabled: ${state.cookiesBrowser}` : 'Cookies disabled');
+        showToast(state.useCookiesFile ? 'Using imported cookies.txt' : (state.cookiesBrowser ? `Cookies enabled: ${state.cookiesBrowser}` : 'Cookies disabled'));
       }
     }
 
     document.getElementById('cookies-select').addEventListener('change', (e) => {
       saveCookiesBrowser(e.target.value);
+    });
+
+    document.getElementById('cookies-file-input').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const content = await file.text();
+        const res = await fetch('/api/cookies/upload', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not import cookies.txt');
+        state.useCookiesFile = true;
+        state.hasCookiesFile = true;
+        state.cookiesBrowser = '';
+        renderCookiesSelect();
+        showToast('Imported cookies.txt! Retry your link now.');
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        e.target.value = '';
+      }
     });
 
     async function inspectTargetUrl(rawUrl, fromSearch = false, overrideCookies = null) {
@@ -3440,13 +3541,22 @@ HTML_PAGE = r"""<!DOCTYPE html>
               ? data.availableBrowsers
               : (state.availableBrowsers.length ? state.availableBrowsers : ['brave', 'firefox', 'chrome']);
             const row = document.createElement('div');
-            row.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;';
+            row.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center;';
+            const importBtn = document.createElement('button');
+            importBtn.type = 'button';
+            importBtn.className = 'clear-done-btn';
+            importBtn.style.cssText = 'color:#fde68a;border-color:rgba(245,158,11,0.5);background:rgba(245,158,11,0.14);padding:5px 10px;font-size:11.5px;';
+            importBtn.textContent = 'Import cookies.txt (recommended)';
+            importBtn.addEventListener('click', () => {
+              document.getElementById('devices-modal').classList.remove('hidden');
+            });
+            row.appendChild(importBtn);
             browsers.forEach(b => {
               const rbtn = document.createElement('button');
               rbtn.type = 'button';
               rbtn.className = 'clear-done-btn';
               rbtn.style.cssText = 'color:#a7f3d0;border-color:rgba(52,211,153,0.45);background:rgba(16,185,129,0.16);padding:5px 10px;font-size:11.5px;';
-              rbtn.textContent = `Retry with ${b.charAt(0).toUpperCase() + b.slice(1)} cookies`;
+              rbtn.textContent = `Retry with ${b.charAt(0).toUpperCase() + b.slice(1)}`;
               rbtn.addEventListener('click', async () => {
                 await saveCookiesBrowser(b);
                 inspectTargetUrl(url, fromSearch, b);
@@ -4414,6 +4524,7 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
         if path == "/api/health":
             port = self.server.server_address[1]
             lan_ip = get_lan_ip()
+            cur_s = load_settings()
             self.send_json(200, {
                 "app": "omnifetch",
                 "version": APP_VERSION,
@@ -4421,7 +4532,9 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
                 "deps": check_dependencies(),
                 "downloadDir": str(DOWNLOAD_DIR),
                 "lanUrl": f"http://{lan_ip}:{port}",
-                "cookiesBrowser": load_settings().get("cookiesBrowser", ""),
+                "cookiesBrowser": cur_s.get("cookiesBrowser", ""),
+                "useCookiesFile": bool(cur_s.get("useCookiesFile", False)),
+                "hasCookiesFile": COOKIES_TXT_PATH.is_file(),
                 "availableBrowsers": detect_installed_browsers(),
             })
             return
@@ -4606,6 +4719,23 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
                 self.send_json(400, {"error": str(exc)})
             return
 
+        if path == "/api/cookies/upload":
+            try:
+                body = self.read_json()
+                content = str(body.get("content") or "")
+                if not content.strip() or ("youtube.com" not in content and "google.com" not in content and "# Netscape" not in content and "\t" not in content):
+                    self.send_json(400, {"error": "That does not look like a valid Netscape cookies.txt file."})
+                    return
+                SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
+                COOKIES_TXT_PATH.write_text(content, encoding="utf-8")
+                saved = save_settings({"useCookiesFile": True})
+                with META_CACHE_LOCK:
+                    META_CACHE.clear()
+                self.send_json(200, {"ok": True, "useCookiesFile": True, "hasCookiesFile": True, "cookiesBrowser": saved["cookiesBrowser"]})
+            except Exception as exc:
+                self.send_json(400, {"error": str(exc)})
+            return
+
         if path == "/api/settings":
             try:
                 body = self.read_json()
@@ -4615,6 +4745,8 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
                 self.send_json(200, {
                     "ok": True,
                     "cookiesBrowser": saved["cookiesBrowser"],
+                    "useCookiesFile": saved["useCookiesFile"],
+                    "hasCookiesFile": COOKIES_TXT_PATH.is_file(),
                     "availableBrowsers": detect_installed_browsers(),
                 })
             except Exception as exc:
