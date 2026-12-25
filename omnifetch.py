@@ -60,7 +60,7 @@ def get_ytdlp_lib():
 # CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "3.9.5"
+APP_VERSION = "3.10"
 SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 IS_WINDOWS = SYSTEM_OS == "Windows"
 IS_MAC = SYSTEM_OS == "Darwin"
@@ -130,6 +130,43 @@ def _default_remote_components() -> list[str]:
     return []
 
 
+def extract_sbp_video_id(url: str) -> str:
+    """Extract the target 11-char YouTube video ID embedded in a /show/ ?sbp= param, if any."""
+    try:
+        parsed = urllib.parse.urlparse((url or "").strip())
+        sbp_vals = urllib.parse.parse_qs(parsed.query).get("sbp") or []
+        if sbp_vals:
+            sbp = sbp_vals[0]
+            pad = "=" * ((4 - len(sbp) % 4) % 4)
+            decoded = base64.urlsafe_b64decode(sbp + pad)
+            m_vid = re.search(rb"\x2a\x0b([A-Za-z0-9_-]{11})", decoded)
+            if m_vid:
+                return m_vid.group(1).decode("ascii")
+    except Exception:
+        pass
+    return ""
+
+
+def get_playlist_url(url: str) -> str | None:
+    """Return a canonical YouTube playlist URL for /show/VLPL... or /playlist?list=... links."""
+    raw = (url or "").strip()
+    try:
+        parsed = urllib.parse.urlparse(raw)
+        host = (parsed.netloc or "").lower()
+        if host.endswith("youtube.com"):
+            m_show = re.match(r"^/show/(?:VL)?(PL[A-Za-z0-9_-]+)/?$", parsed.path)
+            if m_show:
+                return f"https://www.youtube.com/playlist?list={m_show.group(1)}"
+            if parsed.path.rstrip("/") == "/playlist":
+                qs = urllib.parse.parse_qs(parsed.query)
+                list_ids = qs.get("list") or []
+                if list_ids and re.match(r"^[A-Za-z0-9_-]+$", list_ids[0]):
+                    return f"https://www.youtube.com/playlist?list={list_ids[0]}"
+    except Exception:
+        pass
+    return None
+
+
 def normalize_media_url(url: str) -> str:
     """Convert YouTube /show/VLPL... URLs (which 404 in yt-dlp) into direct watch or playlist URLs."""
     raw = (url or "").strip()
@@ -139,20 +176,10 @@ def normalize_media_url(url: str) -> str:
         if host.endswith("youtube.com"):
             m_show = re.match(r"^/show/(?:VL)?(PL[A-Za-z0-9_-]+)/?$", parsed.path)
             if m_show:
-                playlist_id = m_show.group(1)
-                qs = urllib.parse.parse_qs(parsed.query)
-                sbp_vals = qs.get("sbp") or []
-                if sbp_vals:
-                    sbp = sbp_vals[0]
-                    pad = "=" * ((4 - len(sbp) % 4) % 4)
-                    try:
-                        decoded = base64.urlsafe_b64decode(sbp + pad)
-                        m_vid = re.search(rb"\x2a\x0b([A-Za-z0-9_-]{11})", decoded)
-                        if m_vid:
-                            return f"https://www.youtube.com/watch?v={m_vid.group(1).decode('ascii')}"
-                    except Exception:
-                        pass
-                return f"https://www.youtube.com/playlist?list={playlist_id}"
+                vid_id = extract_sbp_video_id(raw)
+                if vid_id:
+                    return f"https://www.youtube.com/watch?v={vid_id}"
+                return f"https://www.youtube.com/playlist?list={m_show.group(1)}"
     except Exception:
         pass
     return raw
@@ -922,6 +949,115 @@ def search_media(query: str, limit: int = 8) -> dict:
     with META_CACHE_LOCK:
         _cache_put(SEARCH_CACHE, cache_key, out, SEARCH_CACHE_MAX)
     return out
+
+
+def inspect_playlist(playlist_url: str, cookies_browser: str | None = None, highlight_id: str = "") -> dict:
+    """Fast flat extraction of all items in a YouTube playlist or show."""
+    deps = check_dependencies()
+    if not deps["yt_dlp"]:
+        raise RuntimeError("yt-dlp is not installed on this server/machine.")
+
+    settings = load_settings()
+    use_cookie_file = (cookies_browser == "__file__") or (cookies_browser is None and settings.get("useCookiesFile") and COOKIES_TXT_PATH.is_file())
+    cb = ""
+    if not use_cookie_file:
+        cb = (cookies_browser if cookies_browser is not None else settings.get("cookiesBrowser") or "").strip().lower()
+        if cb not in ALLOWED_COOKIE_BROWSERS:
+            cb = ""
+    cookie_key = "__file__" if use_cookie_file else cb
+    cache_key = ("playlist", playlist_url, cookie_key)
+
+    with META_CACHE_LOCK:
+        cached = META_CACHE.get(cache_key)
+        if cached and (time.time() - cached[0]) < META_CACHE_TTL:
+            out = dict(cached[1])
+            out["highlightId"] = highlight_id
+            return out
+
+    ytdlp = get_ytdlp_lib()
+    if ytdlp is not None:
+        ydl_opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "extract_flat": "in_playlist",
+            "skip_download": True,
+            "socket_timeout": 12,
+        }
+        js_rt = _default_js_runtimes()
+        if js_rt:
+            ydl_opts["js_runtimes"] = js_rt
+        remote_comps = _default_remote_components()
+        if remote_comps:
+            ydl_opts["remote_components"] = remote_comps
+        if use_cookie_file and COOKIES_TXT_PATH.is_file():
+            ydl_opts["cookiefile"] = str(COOKIES_TXT_PATH)
+        elif cb:
+            ydl_opts["cookiesfrombrowser"] = (cb,)
+        try:
+            with ytdlp.YoutubeDL(ydl_opts) as ydl:
+                data = ydl.extract_info(playlist_url, download=False) or {}
+        except Exception as exc:
+            raise RuntimeError(str(exc))
+    else:
+        cmd = ["yt-dlp", "--flat-playlist", "--dump-single-json", "--no-warnings"]
+        js_rt = _default_js_runtimes()
+        if js_rt:
+            cmd += ["--js-runtimes", next(iter(js_rt.keys()))]
+        for rc in _default_remote_components():
+            cmd += ["--remote-components", rc]
+        if use_cookie_file and COOKIES_TXT_PATH.is_file():
+            cmd += ["--cookies", str(COOKIES_TXT_PATH)]
+        elif cb:
+            cmd += ["--cookies-from-browser", cb]
+        cmd.append(playlist_url)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45, env=clean_subprocess_env())
+        if proc.returncode != 0:
+            err_msg = (proc.stderr or proc.stdout or "Could not load playlist").strip().splitlines()
+            raise RuntimeError(err_msg[-1] if err_msg else "yt-dlp failed to load playlist")
+        data = json.loads(proc.stdout)
+
+    raw_entries = data.get("entries") or []
+    entries = []
+    for idx, e in enumerate(raw_entries, 1):
+        if not isinstance(e, dict):
+            continue
+        vid_id = (e.get("id") or "").strip()
+        title = (e.get("title") or "").strip()
+        if title in ("[Deleted video]", "[Private video]"):
+            continue
+        item_url = (e.get("url") or e.get("webpage_url") or "").strip()
+        if item_url and not item_url.startswith("http"):
+            item_url = f"https://www.youtube.com/watch?v={item_url}"
+        if not item_url and vid_id:
+            item_url = f"https://www.youtube.com/watch?v={vid_id}"
+        if not item_url:
+            continue
+        dur_sec = int(e.get("duration") or 0)
+        thumbs = e.get("thumbnails") or []
+        thumb = thumbs[-1].get("url") if thumbs else (e.get("thumbnail") or "")
+        entries.append({
+            "index": idx,
+            "id": vid_id,
+            "url": item_url,
+            "title": title or f"Item {idx}",
+            "uploader": (e.get("channel") or e.get("uploader") or data.get("uploader") or data.get("channel") or "").strip(),
+            "duration": format_duration(dur_sec) if dur_sec else "",
+            "durationSec": dur_sec,
+            "thumbnail": thumb,
+        })
+
+    result = {
+        "isPlaylist": True,
+        "url": playlist_url,
+        "title": (data.get("title") or "Playlist").strip(),
+        "uploader": (data.get("uploader") or data.get("channel") or "").strip(),
+        "count": len(entries),
+        "highlightId": highlight_id,
+        "entries": entries,
+    }
+    with META_CACHE_LOCK:
+        _cache_put(META_CACHE, cache_key, result, META_CACHE_MAX)
+    return result
 
 
 def inspect_url(url: str, cookies_browser: str | None = None) -> dict:
@@ -2215,6 +2351,73 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     .sr-item:hover { border-color: var(--accent-border); background: var(--card-hover); transform: translateY(-1px); }
     .sr-item.best { border-color: rgba(16, 185, 129, 0.35); background: linear-gradient(135deg, rgba(16, 185, 129, 0.08), var(--card-2)); }
+    .pl-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: 13px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+    }
+    .pl-toolbar-left, .pl-toolbar-right { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .pl-preset {
+      background: #0e1118;
+      color: var(--text);
+      border: 1px solid var(--border-hi);
+      border-radius: 9px;
+      padding: 6px 9px;
+      font-size: 12px;
+      font-weight: 600;
+      outline: none;
+    }
+    .pl-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      max-height: 540px;
+      overflow-y: auto;
+      padding-right: 3px;
+    }
+    .pl-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 7px 9px;
+      border-radius: 13px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      transition: border-color 0.14s ease, background 0.14s ease;
+    }
+    .pl-row:hover { border-color: var(--accent-border); background: var(--card-hover); }
+    .pl-row.checked { border-color: rgba(52, 211, 153, 0.42); background: rgba(16, 185, 129, 0.06); }
+    .pl-row.hl { box-shadow: inset 3px 0 0 var(--accent-2); }
+    .pl-chk { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; flex-shrink: 0; }
+    .pl-open {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      background: transparent;
+      border: none;
+      color: var(--text);
+      cursor: pointer;
+      text-align: left;
+      padding: 0;
+    }
+    .pl-idx {
+      font-size: 11px;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      color: var(--muted);
+      width: 22px;
+      text-align: right;
+      flex-shrink: 0;
+    }
+    .pl-list .sr-thumb-wrap { width: 84px; height: 48px; }
     .sr-thumb-wrap {
       position: relative;
       width: 96px;
@@ -2728,10 +2931,43 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div id="search-list" class="search-list"></div>
     </section>
 
+    <!-- PLAYLIST / SHOW CARD -->
+    <section id="playlist-card" class="card hidden">
+      <div class="section-label">
+        <span id="pl-heading">Playlist</span>
+        <button id="btn-close-playlist" type="button" class="clear-done-btn">Close</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:2px;">
+        <div id="pl-title" class="media-title" style="font-size:17px;"></div>
+        <div id="pl-sub" class="media-sub"></div>
+      </div>
+      <div class="pl-toolbar">
+        <div class="pl-toolbar-left">
+          <button id="btn-pl-toggle-all" type="button" class="clear-done-btn">Select All</button>
+          <span id="pl-sel-count" style="font-size:11.5px;color:var(--text-2);font-family:ui-monospace,monospace;">0 selected</span>
+        </div>
+        <div class="pl-toolbar-right">
+          <select id="pl-preset" class="pl-preset" title="Format for batch download">
+            <option value="video:1080:mp4">Video · 1080p MP4</option>
+            <option value="video:720:mp4">Video · 720p MP4</option>
+            <option value="video:0:mp4">Video · Best MP4</option>
+            <option value="audio:original">Audio · Original</option>
+            <option value="audio:mp3">Audio · MP3</option>
+            <option value="audio:m4a">Audio · M4A</option>
+          </select>
+          <button id="btn-pl-download" type="button" class="btn-primary" style="height:34px;padding:0 13px;font-size:12px;" disabled>Download Selected</button>
+        </div>
+      </div>
+      <div id="pl-list" class="pl-list"></div>
+    </section>
+
     <!-- MEDIA CARD -->
     <section id="media-card" class="card hidden">
       <div id="hero-glow" class="hero-glow"></div>
-      <button id="btn-back-search" type="button" class="back-results-btn hidden">&larr; Back to search results</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button id="btn-back-search" type="button" class="back-results-btn hidden">&larr; Back to search results</button>
+        <button id="btn-back-playlist" type="button" class="back-results-btn hidden">&larr; Back to playlist</button>
+      </div>
 
       <div class="media-head">
         <div id="thumb-wrap" class="thumb-wrap">
@@ -3019,6 +3255,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
       useCookiesFile: false,
       hasCookiesFile: false,
       availableBrowsers: [],
+      playlist: null,
+      plSelected: new Set(),
+      batchQueue: [],
+      batchRunning: 0,
     };
 
     const AUDIO_OPTIONS = [
@@ -3354,7 +3594,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       } catch (e) {}
     }
 
-    async function pollJob(job) {
+    async function pollJob(job, onComplete = null) {
       const timer = setInterval(async () => {
         try {
           const res = await fetch(`/api/status/${job.id}`);
@@ -3386,9 +3626,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
               job.autoDownloaded = true;
               triggerBrowserDownload(job);
             }
+            if (onComplete) onComplete();
           }
         } catch {
           clearInterval(timer);
+          if (onComplete) onComplete();
         }
       }, 850);
     }
@@ -3458,6 +3700,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       const list = document.getElementById('search-list');
       const titleEl = document.getElementById('search-title');
       document.getElementById('empty-hint').classList.add('hidden');
+      document.getElementById('playlist-card').classList.add('hidden');
       document.getElementById('media-card').classList.add('hidden');
       card.classList.remove('hidden');
       titleEl.textContent = `Best Matches for "${query}"`;
@@ -3568,7 +3811,191 @@ HTML_PAGE = r"""<!DOCTYPE html>
       }
     });
 
-    async function inspectTargetUrl(rawUrl, fromSearch = false, overrideCookies = null) {
+    function updatePlaylistToolbar() {
+      const entries = (state.playlist && state.playlist.entries) || [];
+      const n = state.plSelected.size;
+      const cntEl = document.getElementById('pl-sel-count');
+      const dlBtn = document.getElementById('btn-pl-download');
+      const allBtn = document.getElementById('btn-pl-toggle-all');
+      if (cntEl) cntEl.textContent = `${n} selected`;
+      if (dlBtn) {
+        dlBtn.disabled = n === 0;
+        dlBtn.textContent = n > 0 ? `Download Selected (${n})` : 'Download Selected';
+      }
+      if (allBtn) {
+        allBtn.textContent = (entries.length > 0 && n === entries.length) ? 'Select None' : 'Select All';
+      }
+    }
+
+    function renderPlaylist(data) {
+      state.playlist = data;
+      state.plSelected = new Set();
+      document.getElementById('empty-hint').classList.add('hidden');
+      document.getElementById('search-card').classList.add('hidden');
+      document.getElementById('media-card').classList.add('hidden');
+      const card = document.getElementById('playlist-card');
+      card.classList.remove('hidden');
+
+      const entries = data.entries || [];
+      document.getElementById('pl-heading').textContent = `Playlist · ${entries.length} items`;
+      document.getElementById('pl-title').textContent = data.title || 'Playlist';
+      document.getElementById('pl-sub').innerHTML = `${data.uploader ? `<span>${escapeHtml(data.uploader)}</span>` : ''}<span class="badge">${entries.length} videos</span>`;
+
+      const list = document.getElementById('pl-list');
+      if (!entries.length) {
+        list.innerHTML = '<div class="notice">No playable items found in this playlist.</div>';
+        updatePlaylistToolbar();
+        return;
+      }
+
+      list.innerHTML = entries.map((e, i) => `
+        <div class="pl-row ${data.highlightId && e.id === data.highlightId ? 'hl' : ''}" data-pidx="${i}">
+          <input type="checkbox" class="pl-chk" data-pchk="${i}" aria-label="Select ${escapeHtml(e.title)}" />
+          <button type="button" class="pl-open" data-popen="${i}">
+            <span class="pl-idx">${e.index || i + 1}</span>
+            <div class="sr-thumb-wrap">
+              ${e.thumbnail ? `<img class="sr-thumb" src="${escapeHtml(e.thumbnail)}" alt="" loading="lazy" />` : ''}
+              ${e.duration ? `<span class="sr-dur">${escapeHtml(e.duration)}</span>` : ''}
+            </div>
+            <div class="sr-meta">
+              <div class="sr-title">${escapeHtml(e.title)}</div>
+              <div class="sr-sub">
+                <span>${escapeHtml(e.uploader || '')}</span>
+                ${data.highlightId && e.id === data.highlightId ? '<span class="sr-pill best">Linked Episode</span>' : ''}
+              </div>
+            </div>
+          </button>
+        </div>
+      `).join('');
+
+      list.querySelectorAll('[data-pchk]').forEach(chk => {
+        chk.addEventListener('change', () => {
+          const idx = Number(chk.dataset.pchk);
+          const row = chk.closest('.pl-row');
+          if (chk.checked) {
+            state.plSelected.add(idx);
+            row.classList.add('checked');
+          } else {
+            state.plSelected.delete(idx);
+            row.classList.remove('checked');
+          }
+          updatePlaylistToolbar();
+        });
+      });
+
+      list.querySelectorAll('[data-popen]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const item = entries[Number(btn.dataset.popen)];
+          if (item && item.url) {
+            inspectTargetUrl(item.url, false, null, true);
+          }
+        });
+      });
+      updatePlaylistToolbar();
+    }
+
+    function drainBatchQueue() {
+      const MAX_CONCURRENT = 2;
+      while (state.batchRunning < MAX_CONCURRENT && state.batchQueue.length > 0) {
+        const job = state.batchQueue.shift();
+        state.batchRunning += 1;
+        job.stage = 'Starting...';
+        renderJobs();
+        (async (j) => {
+          try {
+            const res = await fetch('/api/download', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(j._payload),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Could not start download');
+            j.id = data.taskId;
+            j.progress = 3;
+            renderJobs();
+            pollJob(j, () => {
+              state.batchRunning = Math.max(0, state.batchRunning - 1);
+              drainBatchQueue();
+            });
+          } catch (err) {
+            j.status = 'error';
+            j.progress = 0;
+            j.stage = err.message;
+            renderJobs();
+            state.batchRunning = Math.max(0, state.batchRunning - 1);
+            drainBatchQueue();
+          }
+        })(job);
+      }
+    }
+
+    document.getElementById('btn-pl-toggle-all').addEventListener('click', () => {
+      const entries = (state.playlist && state.playlist.entries) || [];
+      const selectAll = state.plSelected.size !== entries.length;
+      state.plSelected = new Set(selectAll ? entries.map((_, i) => i) : []);
+      document.querySelectorAll('#pl-list .pl-row').forEach((row, i) => {
+        const chk = row.querySelector('.pl-chk');
+        if (chk) chk.checked = selectAll;
+        row.classList.toggle('checked', selectAll);
+      });
+      updatePlaylistToolbar();
+    });
+
+    document.getElementById('btn-pl-download').addEventListener('click', () => {
+      const entries = (state.playlist && state.playlist.entries) || [];
+      const idxs = Array.from(state.plSelected).sort((a, b) => a - b);
+      if (!idxs.length) return;
+      const preset = document.getElementById('pl-preset').value;
+      const parts = preset.split(':');
+      const mode = parts[0];
+      idxs.forEach(i => {
+        const item = entries[i];
+        if (!item) return;
+        const payload = {
+          url: item.url,
+          mode,
+          height: mode === 'video' ? Number(parts[1]) : null,
+          container: mode === 'video' ? (parts[2] || 'mp4') : 'mp4',
+          audioFormat: mode === 'audio' ? (parts[1] || 'original') : 'original',
+          thumbnail: item.thumbnail || '',
+          durationSec: item.durationSec || 0,
+          embedTags: true,
+          embedLyrics: mode === 'audio',
+          saveLrc: mode === 'audio',
+          meta: { title: item.title, artist: item.uploader || '', album: state.playlist.title || '', year: '' },
+        };
+        const job = {
+          id: 'q-' + Math.random().toString(36).slice(2, 9),
+          mode,
+          title: item.title,
+          status: 'running',
+          progress: 0,
+          stage: 'Queued...',
+          filename: '',
+          _payload: payload,
+        };
+        state.jobs.push(job);
+        state.batchQueue.push(job);
+      });
+      renderJobs();
+      showToast(`Queued ${idxs.length} downloads`);
+      if (window.innerWidth < 1020) {
+        document.getElementById('jobs-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+      drainBatchQueue();
+    });
+
+    document.getElementById('btn-close-playlist').addEventListener('click', () => {
+      document.getElementById('playlist-card').classList.add('hidden');
+      if (!state.media) document.getElementById('empty-hint').classList.remove('hidden');
+    });
+
+    document.getElementById('btn-back-playlist').addEventListener('click', () => {
+      document.getElementById('media-card').classList.add('hidden');
+      document.getElementById('playlist-card').classList.remove('hidden');
+    });
+
+    async function inspectTargetUrl(rawUrl, fromSearch = false, overrideCookies = null, fromPlaylist = false) {
       const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
       const errBox = document.getElementById('inspect-error');
       const btn = document.getElementById('btn-inspect');
@@ -3577,10 +4004,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
       btn.disabled = true;
       lbl.innerHTML = '<span class="spin"></span>';
       document.getElementById('search-card').classList.add('hidden');
+      document.getElementById('playlist-card').classList.add('hidden');
       document.getElementById('media-card').classList.add('hidden');
       setLoadingSkeleton(true);
       try {
         const reqBody = { url };
+        if (fromPlaylist) reqBody.forceSingle = true;
         if (overrideCookies !== null) reqBody.cookiesBrowser = overrideCookies;
         const res = await fetch('/api/inspect', {
           method: 'POST',
@@ -3668,10 +4097,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
           errBox.classList.remove('hidden');
           return;
         }
-        state.media = data;
         setLoadingSkeleton(false);
+        if (data.isPlaylist) {
+          renderPlaylist(data);
+          return;
+        }
+        state.media = data;
         document.getElementById('search-card').classList.add('hidden');
+        document.getElementById('playlist-card').classList.add('hidden');
         document.getElementById('btn-back-search').classList.toggle('hidden', !(fromSearch && state.searchResults && state.searchResults.length > 0));
+        document.getElementById('btn-back-playlist').classList.toggle('hidden', !(fromPlaylist && state.playlist && state.playlist.entries && state.playlist.entries.length > 0));
         renderMedia();
       } catch (err) {
         setLoadingSkeleton(false);
@@ -3773,6 +4208,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       btn.disabled = true;
       lbl.innerHTML = '<span class="spin"></span>';
       document.getElementById('media-card').classList.add('hidden');
+      document.getElementById('playlist-card').classList.add('hidden');
       document.getElementById('search-card').classList.add('hidden');
       setLoadingSkeleton(true);
       try {
@@ -4897,6 +5333,16 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
                     self.send_json(400, {"error": "Please paste a URL first."})
                     return
                 cb = body.get("cookiesBrowser")
+                force_single = bool(body.get("forceSingle"))
+                pl_url = None if force_single else get_playlist_url(url)
+                if pl_url:
+                    hl_id = extract_sbp_video_id(url)
+                    pl_info = inspect_playlist(pl_url, cookies_browser=cb, highlight_id=hl_id)
+                    if len(pl_info.get("entries") or []) > 1:
+                        self.send_json(200, pl_info)
+                        return
+                    if len(pl_info.get("entries") or []) == 1:
+                        url = pl_info["entries"][0]["url"]
                 info = inspect_url(url, cookies_browser=cb)
                 self.send_json(200, info)
             except Exception as exc:
