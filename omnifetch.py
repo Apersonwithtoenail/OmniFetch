@@ -60,7 +60,7 @@ def get_ytdlp_lib():
 # CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "3.9.3"
+APP_VERSION = "3.9.4"
 SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 IS_WINDOWS = SYSTEM_OS == "Windows"
 IS_MAC = SYSTEM_OS == "Darwin"
@@ -175,6 +175,8 @@ def is_auth_error(msg: str) -> bool:
         "members-only",
         "private video",
         "not a bot",
+        "failed to read from keyring",
+        "keyring",
     )
     return any(m in low for m in markers)
 
