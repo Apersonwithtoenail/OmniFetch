@@ -3,6 +3,7 @@ import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import gzip
+import hashlib
 import importlib.util
 import json
 import os
@@ -60,7 +61,7 @@ def get_ytdlp_lib():
 # CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "3.10"
+APP_VERSION = "3.11"
 SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 IS_WINDOWS = SYSTEM_OS == "Windows"
 IS_MAC = SYSTEM_OS == "Darwin"
@@ -1350,9 +1351,6 @@ def update_task(task_id: str, **kwargs):
 
 
 def run_download_worker(task_id: str, payload: dict):
-    job_tmp_dir = TMP_ROOT / task_id
-    job_tmp_dir.mkdir(parents=True, exist_ok=True)
-
     url = normalize_media_url(payload.get("url", "").strip())
     mode = payload.get("mode", "audio")
     height = payload.get("height")
@@ -1366,7 +1364,13 @@ def run_download_worker(task_id: str, payload: dict):
     thumbnail_url = (payload.get("thumbnail") or "").strip()
     duration_sec = int(payload.get("durationSec") or 0)
     meta = payload.get("meta") or {}
-    url = normalize_media_url(url)
+
+    # Deterministic temp dir per URL + format so retrying resumes partial .part / .aria2 files
+    resume_key = hashlib.sha1(f"{url}|{mode}|{height}|{container}|{audio_format}|{audio_format_id}".encode("utf-8")).hexdigest()[:12]
+    job_tmp_dir = TMP_ROOT / resume_key
+    job_tmp_dir.mkdir(parents=True, exist_ok=True)
+    completed_ok = False
+
     settings = load_settings()
     req_cb = payload.get("cookiesBrowser")
     use_cookie_file = (req_cb == "__file__") or (req_cb is None and settings.get("useCookiesFile") and COOKIES_TXT_PATH.is_file())
@@ -1377,11 +1381,13 @@ def run_download_worker(task_id: str, payload: dict):
             cb = ""
 
     out_template = str(job_tmp_dir / "%(title).120B.%(ext)s")
-    update_task(task_id, status="running", progress=5, stage="Starting download...")
+    has_aria2c = shutil.which("aria2c") is not None
+    update_task(task_id, status="running", progress=5, stage="Starting download (16x turbo)..." if has_aria2c else "Starting download...")
 
     try:
         ytdlp = get_ytdlp_lib()
-        if ytdlp is not None:
+        use_cli_aria2 = has_aria2c and not getattr(sys, "frozen", False)
+        if ytdlp is not None and not use_cli_aria2:
             def _prog_hook(d):
                 st = d.get("status")
                 if st == "downloading":
@@ -1413,9 +1419,14 @@ def run_download_worker(task_id: str, payload: dict):
                 "playlist_items": "1",
                 "quiet": True,
                 "no_warnings": True,
+                "continuedl": True,
+                "retries": 15,
+                "fragment_retries": 15,
+                "file_access_retries": 5,
+                "retry_sleep_functions": {"http": lambda n: min(15, 2 * n), "fragment": lambda n: min(15, 2 * n)},
                 "concurrent_fragment_downloads": 8,
                 "http_chunk_size": 10 * 1024 * 1024,
-                "socket_timeout": 15,
+                "socket_timeout": 45,
                 "progress_hooks": [_prog_hook],
                 "postprocessor_hooks": [_pp_hook],
             }
@@ -1467,12 +1478,18 @@ def run_download_worker(task_id: str, payload: dict):
             with ytdlp.YoutubeDL(ydl_opts) as ydl:
                 ydl.download([url])
         else:
-            cmd = [
-                "yt-dlp",
+            ytdlp_cmd = [sys.executable, "-m", "yt_dlp"] if (ytdlp is not None and not getattr(sys, "frozen", False)) else ["yt-dlp"]
+            cmd = ytdlp_cmd + [
                 "--newline",
                 "--no-playlist",
                 "--playlist-items", "1",
                 "--no-warnings",
+                "--continue",
+                "--retries", "15",
+                "--fragment-retries", "15",
+                "--file-access-retries", "5",
+                "--retry-sleep", "3",
+                "--socket-timeout", "45",
                 "-N", "8",
                 "--http-chunk-size", "10M",
                 "-o", out_template,
@@ -1486,11 +1503,11 @@ def run_download_worker(task_id: str, payload: dict):
                 cmd += ["--cookies", str(COOKIES_TXT_PATH)]
             elif cb:
                 cmd += ["--cookies-from-browser", cb]
-            if shutil.which("aria2c"):
+            if has_aria2c:
                 cmd += [
                     "--downloader", "http:aria2c",
                     "--downloader", "https:aria2c",
-                    "--downloader-args", "aria2c:-x 16 -s 16 -k 1M --file-allocation=none --summary-interval=1 --console-log-level=warn",
+                    "--downloader-args", "aria2c:-x 16 -s 16 -k 1M --max-tries=10 --retry-wait=3 --timeout=45 --connect-timeout=20 --continue=true --file-allocation=none --summary-interval=1 --console-log-level=warn",
                 ]
 
             if mode == "video":
@@ -1570,7 +1587,7 @@ def run_download_worker(task_id: str, payload: dict):
 
         produced = [
             p for p in job_tmp_dir.iterdir()
-            if p.is_file() and not p.name.endswith((".part", ".ytdl", ".temp"))
+            if p.is_file() and not p.name.endswith((".part", ".ytdl", ".temp", ".aria2"))
         ]
         if not produced:
             raise RuntimeError("Download finished but no output file was found.")
@@ -1617,6 +1634,7 @@ def run_download_worker(task_id: str, payload: dict):
         size_text = format_bytes(final_path.stat().st_size)
         extra_str = f" • {' + '.join(extras_badges)}" if extras_badges else ""
 
+        completed_ok = True
         update_task(
             task_id,
             status="done",
@@ -1627,9 +1645,11 @@ def run_download_worker(task_id: str, payload: dict):
             sizeText=size_text,
         )
     except Exception as exc:
-        update_task(task_id, status="error", progress=0, stage=str(exc))
+        clean_err = re.sub(r"\.?\s*(?:Also\s+)?See\s+https?://\S+", "", str(exc), flags=re.IGNORECASE).strip()
+        update_task(task_id, status="error", progress=0, stage=clean_err or str(exc))
     finally:
-        shutil.rmtree(job_tmp_dir, ignore_errors=True)
+        if completed_ok:
+            shutil.rmtree(job_tmp_dir, ignore_errors=True)
 
 
 # =============================================================================
@@ -3061,6 +3081,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <span id="jobs-title">Downloads</span>
           <div class="jobs-head-right">
             <span id="jobs-folder-sub" style="text-transform:none;font-family:ui-monospace,monospace;">~/Downloads/OmniFetch</span>
+            <button id="btn-retry-failed" type="button" class="clear-done-btn hidden" style="color:var(--accent-2);border-color:var(--accent-border);">Retry Failed</button>
             <button id="btn-clear-done" type="button" class="clear-done-btn hidden">Clear</button>
           </div>
         </div>
@@ -3533,6 +3554,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
       const clearBtn = document.getElementById('btn-clear-done');
       updateTabTitle();
       const doneCount = state.jobs.filter(j => j.status === 'done' || j.status === 'error').length;
+      const failCount = state.jobs.filter(j => j.status === 'error' && j._payload).length;
+      const retryAllBtn = document.getElementById('btn-retry-failed');
+      if (retryAllBtn) {
+        retryAllBtn.classList.toggle('hidden', failCount === 0);
+        retryAllBtn.textContent = failCount > 1 ? `Retry Failed (${failCount})` : 'Retry Failed';
+      }
       if (titleEl) {
         titleEl.textContent = state.jobs.length > 0 ? `Downloads (${state.jobs.length})` : 'Downloads';
       }
@@ -3566,6 +3593,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <div class="job-actions">
               ${j.status === 'done'
                 ? `${playBtn}${folderBtn}<a class="job-btn ${state.isMobile ? 'accent' : ''}" href="/api/file/${j.id}" download="${dlName}">${saveLabel}</a>`
+                : j.status === 'error' && j._payload
+                ? `<button type="button" class="job-btn accent" onclick="retryJob('${j.id}')">Retry</button>`
                 : `<span class="job-pct">${j.progress}%</span>`}
             </div>
           </div>
@@ -3642,6 +3671,35 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     ['chk-tags', 'chk-lyrics', 'chk-lrc'].forEach(id => {
       document.getElementById(id).addEventListener('change', syncTogglePills);
+    });
+
+    function retryJob(jobId) {
+      const job = state.jobs.find(j => j.id === jobId);
+      if (!job || !job._payload) return;
+      job.status = 'running';
+      job.progress = 0;
+      job.stage = 'Queued to resume...';
+      state.batchQueue.push(job);
+      renderJobs();
+      drainBatchQueue();
+    }
+
+    document.getElementById('btn-retry-failed').addEventListener('click', () => {
+      let n = 0;
+      state.jobs.forEach(j => {
+        if (j.status === 'error' && j._payload) {
+          j.status = 'running';
+          j.progress = 0;
+          j.stage = 'Queued to resume...';
+          state.batchQueue.push(j);
+          n++;
+        }
+      });
+      if (n > 0) {
+        renderJobs();
+        showToast(`Retrying ${n} failed download${n > 1 ? 's' : ''}`);
+        drainBatchQueue();
+      }
     });
 
     document.getElementById('btn-clear-done').addEventListener('click', () => {
@@ -3895,7 +3953,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
 
     function drainBatchQueue() {
-      const MAX_CONCURRENT = 2;
+      const MAX_CONCURRENT = 1;
       while (state.batchRunning < MAX_CONCURRENT && state.batchQueue.length > 0) {
         const job = state.batchQueue.shift();
         state.batchRunning += 1;
