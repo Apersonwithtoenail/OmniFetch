@@ -10,6 +10,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -61,7 +62,7 @@ def get_ytdlp_lib():
 # CROSS-PLATFORM CONFIGURATION (WINDOWS / MACOS / LINUX / DOCKER)
 # =============================================================================
 
-APP_VERSION = "3.11"
+APP_VERSION = "3.12"
 SYSTEM_OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 IS_WINDOWS = SYSTEM_OS == "Windows"
 IS_MAC = SYSTEM_OS == "Darwin"
@@ -76,6 +77,33 @@ TMP_ROOT.mkdir(parents=True, exist_ok=True)
 
 TASKS = {}
 TASKS_LOCK = threading.Lock()
+TASK_PROCS = {}
+CANCELLED_TASKS = set()
+
+
+def cancel_task(task_id: str) -> bool:
+    """Cancel a running download task by terminating its process group."""
+    with TASKS_LOCK:
+        CANCELLED_TASKS.add(task_id)
+        proc = TASK_PROCS.pop(task_id, None)
+        task = TASKS.get(task_id)
+        if task and task.get("status") == "running":
+            task["status"] = "cancelled"
+            task["stage"] = "Cancelled"
+            task["progress"] = 0
+    if proc is not None:
+        try:
+            if not IS_WINDOWS:
+                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            else:
+                proc.terminate()
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        return True
+    return task is not None
 
 SETTINGS_DIR = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "omnifetch"
 SETTINGS_PATH = SETTINGS_DIR / "settings.json"
@@ -676,6 +704,50 @@ def open_app_window(url: str):
             if os.path.exists(app_path):
                 subprocess.Popen(["open", "-na", app_name, "--args", f"--app={url}", "--window-size=1080,820"], env=clean_subprocess_env())
                 return
+        webbrowser.open(url)
+        return
+
+    if IS_LINUX:
+        # Respect the user's actual default browser first (never hijack a non-default browser)
+        default_desktop = ""
+        if shutil.which("xdg-settings"):
+            try:
+                res = subprocess.run(
+                    ["xdg-settings", "get", "default-web-browser"],
+                    capture_output=True, text=True, timeout=2, env=clean_subprocess_env(),
+                )
+                if res.returncode == 0:
+                    default_desktop = res.stdout.strip()
+            except Exception:
+                pass
+        if default_desktop:
+            for ddir in (
+                Path.home() / ".local/share/applications",
+                Path("/usr/share/applications"),
+                Path("/usr/local/share/applications"),
+            ):
+                df = ddir / default_desktop
+                if df.is_file():
+                    try:
+                        for line in df.read_text(encoding="utf-8", errors="ignore").splitlines():
+                            if line.startswith("Exec="):
+                                raw_exe = line[5:].strip().split()[0].strip('"')
+                                exe = shutil.which(raw_exe) or (raw_exe if os.path.exists(raw_exe) else None)
+                                if exe:
+                                    low = (default_desktop + " " + raw_exe).lower()
+                                    if any(k in low for k in ("brave", "chrome", "chromium", "edge", "vivaldi", "opera")):
+                                        subprocess.Popen(
+                                            [exe, f"--app={url}", "--window-size=1080,820", "--class=omnifetch"],
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                            start_new_session=True, env=clean_subprocess_env(),
+                                        )
+                                        return
+                                    break
+                    except Exception:
+                        pass
+        if shutil.which("xdg-open"):
+            subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env=clean_subprocess_env())
+            return
         webbrowser.open(url)
         return
 
@@ -1544,9 +1616,31 @@ def run_download_worker(task_id: str, payload: dict):
             aria_dl_re = re.compile(r"DL:([^\s\]]+)")
             aria_eta_re = re.compile(r"ETA:([^\s\]]+)")
 
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=clean_subprocess_env())
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                env=clean_subprocess_env(),
+                start_new_session=(not IS_WINDOWS),
+            )
+            with TASKS_LOCK:
+                if task_id in CANCELLED_TASKS:
+                    try:
+                        if not IS_WINDOWS:
+                            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                        else:
+                            proc.terminate()
+                    except Exception:
+                        pass
+                    return
+                TASK_PROCS[task_id] = proc
             last_lines = []
             for raw_line in proc.stdout:
+                with TASKS_LOCK:
+                    if task_id in CANCELLED_TASKS:
+                        break
                 line = raw_line.strip()
                 if not line:
                     continue
@@ -1581,6 +1675,12 @@ def run_download_worker(task_id: str, payload: dict):
                     update_task(task_id, progress=95, stage="FFmpeg finishing file...")
 
             ret = proc.wait()
+            with TASKS_LOCK:
+                TASK_PROCS.pop(task_id, None)
+                was_cancelled = task_id in CANCELLED_TASKS
+            if was_cancelled:
+                update_task(task_id, status="cancelled", progress=0, stage="Cancelled")
+                return
             if ret != 0:
                 err = last_lines[-1] if last_lines else f"yt-dlp exited with code {ret}"
                 raise RuntimeError(err)
@@ -1645,9 +1745,18 @@ def run_download_worker(task_id: str, payload: dict):
             sizeText=size_text,
         )
     except Exception as exc:
+        with TASKS_LOCK:
+            TASK_PROCS.pop(task_id, None)
+            was_cancelled = task_id in CANCELLED_TASKS
+        if was_cancelled:
+            update_task(task_id, status="cancelled", progress=0, stage="Cancelled")
+            return
         clean_err = re.sub(r"\.?\s*(?:Also\s+)?See\s+https?://\S+", "", str(exc), flags=re.IGNORECASE).strip()
         update_task(task_id, status="error", progress=0, stage=clean_err or str(exc))
     finally:
+        with TASKS_LOCK:
+            TASK_PROCS.pop(task_id, None)
+            CANCELLED_TASKS.discard(task_id)
         if completed_ok:
             shutil.rmtree(job_tmp_dir, ignore_errors=True)
 
@@ -2275,6 +2384,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
       cursor: pointer;
     }
     .job-btn.accent { color: var(--accent-2); background: var(--accent-soft); border-color: var(--accent-border); }
+    .job-btn.xbtn { padding: 3px 8px; color: var(--muted); font-size: 13px; line-height: 1.1; }
+    .job-btn.xbtn:hover { color: var(--red); border-color: rgba(244, 63, 94, 0.5); background: var(--red-soft); }
+    .brand { cursor: pointer; user-select: none; }
+    .brand:hover .brand-title { color: var(--accent-2); }
     .job-stage { font-size: 11.5px; color: var(--text-2); font-family: ui-monospace, SFMono-Regular, monospace; }
     .bar { height: 5px; width: 100%; background: rgba(255, 255, 255, 0.07); border-radius: 99px; overflow: hidden; }
     .bar-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.25s ease; }
@@ -2848,14 +2961,20 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     <!-- TOP BAR -->
     <header class="topbar">
-      <div class="brand">
-        <div class="logo-box">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3v12m0 0l-5-5m5 5l5-5M5 20h14"/>
-          </svg>
+      <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+        <button id="btn-global-back" type="button" class="chip-btn hidden" title="Go Back (Alt+Left)" style="padding:0 9px;">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+          <span class="hide-sm">Back</span>
+        </button>
+        <div id="brand-home" class="brand" title="Back to Home">
+          <div class="logo-box">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3v12m0 0l-5-5m5 5l5-5M5 20h14"/>
+            </svg>
+          </div>
+          <span class="brand-title">OmniFetch</span>
+          <span class="ver-pill">v__APP_VERSION__</span>
         </div>
-        <span class="brand-title">OmniFetch</span>
-        <span class="ver-pill">v__APP_VERSION__</span>
       </div>
 
       <div class="top-actions">
@@ -3081,6 +3200,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <span id="jobs-title">Downloads</span>
           <div class="jobs-head-right">
             <span id="jobs-folder-sub" style="text-transform:none;font-family:ui-monospace,monospace;">~/Downloads/OmniFetch</span>
+            <button id="btn-cancel-all" type="button" class="clear-done-btn hidden" style="color:#fecdd3;border-color:rgba(244,63,94,0.45);">Cancel All</button>
             <button id="btn-retry-failed" type="button" class="clear-done-btn hidden" style="color:var(--accent-2);border-color:var(--accent-border);">Retry Failed</button>
             <button id="btn-clear-done" type="button" class="clear-done-btn hidden">Clear</button>
           </div>
@@ -3165,6 +3285,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
           <div class="transport-extra">
             <button id="btn-speed" type="button" class="speed-btn" title="Playback Speed">1.0x</button>
+            <button id="btn-mute" type="button" class="t-btn" style="width:28px;height:28px;" title="Mute / Unmute">
+              <svg id="icon-vol-on" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+              <svg id="icon-vol-off" class="hidden" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+            </button>
             <input id="vol-bar" class="vol-range" type="range" min="0" max="1" step="0.02" value="1" title="Volume" />
           </div>
         </div>
@@ -3553,15 +3677,26 @@ HTML_PAGE = r"""<!DOCTYPE html>
       const titleEl = document.getElementById('jobs-title');
       const clearBtn = document.getElementById('btn-clear-done');
       updateTabTitle();
-      const doneCount = state.jobs.filter(j => j.status === 'done' || j.status === 'error').length;
-      const failCount = state.jobs.filter(j => j.status === 'error' && j._payload).length;
+      const doneCount = state.jobs.filter(j => j.status === 'done' || j.status === 'error' || j.status === 'cancelled').length;
+      const failCount = state.jobs.filter(j => (j.status === 'error' || j.status === 'cancelled') && j._payload).length;
+      const activeCount = state.jobs.filter(j => j.status === 'running' && !String(j.id).startsWith('q-')).length;
+      const queuedCount = state.batchQueue.length;
+      const cancelAllBtn = document.getElementById('btn-cancel-all');
+      if (cancelAllBtn) cancelAllBtn.classList.toggle('hidden', activeCount === 0 && queuedCount === 0);
       const retryAllBtn = document.getElementById('btn-retry-failed');
       if (retryAllBtn) {
         retryAllBtn.classList.toggle('hidden', failCount === 0);
         retryAllBtn.textContent = failCount > 1 ? `Retry Failed (${failCount})` : 'Retry Failed';
       }
       if (titleEl) {
-        titleEl.textContent = state.jobs.length > 0 ? `Downloads (${state.jobs.length})` : 'Downloads';
+        if (state.jobs.length === 0) {
+          titleEl.textContent = 'Downloads';
+        } else {
+          const parts = [];
+          if (activeCount > 0) parts.push(`${activeCount} active`);
+          if (queuedCount > 0) parts.push(`${queuedCount} queued`);
+          titleEl.textContent = parts.length ? `Downloads (${parts.join(' · ')})` : `Downloads (${state.jobs.length})`;
+        }
       }
       if (clearBtn) {
         clearBtn.classList.toggle('hidden', doneCount === 0);
@@ -3593,9 +3728,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <div class="job-actions">
               ${j.status === 'done'
                 ? `${playBtn}${folderBtn}<a class="job-btn ${state.isMobile ? 'accent' : ''}" href="/api/file/${j.id}" download="${dlName}">${saveLabel}</a>`
-                : j.status === 'error' && j._payload
+                : (j.status === 'error' || j.status === 'cancelled') && j._payload
                 ? `<button type="button" class="job-btn accent" onclick="retryJob('${j.id}')">Retry</button>`
                 : `<span class="job-pct">${j.progress}%</span>`}
+              <button type="button" class="job-btn xbtn" onclick="cancelOrRemoveJob('${j.id}')" title="${j.status === 'running' ? 'Cancel download' : 'Remove'}">&times;</button>
             </div>
           </div>
           <div class="bar"><div class="bar-fill ${j.status === 'error' ? 'err' : ''}" style="width:${j.progress}%"></div></div>
@@ -3645,7 +3781,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
             job.filename = nextFile;
             renderJobs();
           }
-          if (nextStatus === 'done' || nextStatus === 'error') {
+          if (nextStatus === 'done' || nextStatus === 'error' || nextStatus === 'cancelled') {
             clearInterval(timer);
             if (nextStatus === 'done') {
               loadLibrary();
@@ -3671,6 +3807,123 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     ['chk-tags', 'chk-lyrics', 'chk-lrc'].forEach(id => {
       document.getElementById(id).addEventListener('change', syncTogglePills);
+    });
+
+    let _fetchAbort = null;
+    let _navStack = ['home'];
+    let _savedVol = 1;
+
+    function currentScreenName() {
+      if (playerState && playerState.view === 'player') return 'player';
+      if (!document.getElementById('media-card').classList.contains('hidden')) return 'media';
+      if (!document.getElementById('playlist-card').classList.contains('hidden')) return 'playlist';
+      if (!document.getElementById('search-card').classList.contains('hidden')) return 'search';
+      return 'home';
+    }
+
+    function syncBackButton() {
+      const btn = document.getElementById('btn-global-back');
+      if (btn) btn.classList.toggle('hidden', currentScreenName() === 'home');
+    }
+
+    function showScreen(name, pushHist = true) {
+      if (name === 'player') {
+        playerState.view = 'player';
+        document.getElementById('downloader-view').classList.add('hidden');
+        document.getElementById('player-view').classList.remove('hidden');
+        document.getElementById('btn-view-player').classList.add('ok');
+        syncMiniBar();
+        loadLibrary();
+      } else {
+        playerState.view = 'downloader';
+        document.getElementById('player-view').classList.add('hidden');
+        document.getElementById('downloader-view').classList.remove('hidden');
+        document.getElementById('btn-view-player').classList.remove('ok');
+        document.getElementById('empty-hint').classList.toggle('hidden', name !== 'home');
+        document.getElementById('search-card').classList.toggle('hidden', name !== 'search');
+        document.getElementById('playlist-card').classList.toggle('hidden', name !== 'playlist');
+        document.getElementById('media-card').classList.toggle('hidden', name !== 'media');
+        syncMiniBar();
+      }
+      if (pushHist) {
+        if (_navStack[_navStack.length - 1] !== name) {
+          _navStack.push(name);
+          try { history.pushState({ screen: name }, ''); } catch (e) {}
+        }
+      }
+      syncBackButton();
+    }
+
+    function goBack() {
+      if (_fetchAbort) {
+        _fetchAbort.abort();
+        _fetchAbort = null;
+      }
+      if (_navStack.length > 1) {
+        _navStack.pop();
+        const prev = _navStack[_navStack.length - 1] || 'home';
+        showScreen(prev, false);
+        return;
+      }
+      showScreen('home', false);
+    }
+
+    function goHome() {
+      if (_fetchAbort) {
+        _fetchAbort.abort();
+        _fetchAbort = null;
+      }
+      _navStack = ['home'];
+      setLoadingSkeleton(false);
+      document.getElementById('inspect-error').classList.add('hidden');
+      showScreen('home', false);
+    }
+
+    window.addEventListener('popstate', () => {
+      if (_navStack.length > 1) _navStack.pop();
+      showScreen(_navStack[_navStack.length - 1] || 'home', false);
+    });
+
+    document.getElementById('btn-global-back').addEventListener('click', goBack);
+    document.getElementById('brand-home').addEventListener('click', goHome);
+
+    // Hide browser context menu on app chrome; keep it inside inputs & links for Copy/Paste
+    document.addEventListener('contextmenu', (e) => {
+      const t = e.target;
+      if (t && ['INPUT', 'TEXTAREA', 'SELECT', 'A'].includes(t.tagName)) return;
+      if (t && t.closest && t.closest('input, textarea, a, .selectable')) return;
+      e.preventDefault();
+    });
+
+    async function cancelOrRemoveJob(jobId) {
+      const idx = state.jobs.findIndex(j => j.id === jobId);
+      if (idx < 0) return;
+      const job = state.jobs[idx];
+      const qIdx = state.batchQueue.findIndex(j => j.id === jobId);
+      if (qIdx >= 0) state.batchQueue.splice(qIdx, 1);
+      state.jobs.splice(idx, 1);
+      if (job.status === 'running' && !String(jobId).startsWith('q-')) {
+        try {
+          await fetch(`/api/cancel/${jobId}`, { method: 'POST' });
+        } catch (e) {}
+        showToast('Download cancelled');
+      }
+      renderJobs();
+      drainBatchQueue();
+    }
+
+    document.getElementById('btn-cancel-all').addEventListener('click', async () => {
+      const activeIds = state.jobs
+        .filter(j => j.status === 'running' && !String(j.id).startsWith('q-'))
+        .map(j => j.id);
+      state.batchQueue = [];
+      state.jobs = state.jobs.filter(j => j.status === 'done');
+      renderJobs();
+      for (const id of activeIds) {
+        try { await fetch(`/api/cancel/${id}`, { method: 'POST' }); } catch (e) {}
+      }
+      state.batchRunning = 0;
+      showToast('Cancelled active & queued downloads');
     });
 
     function retryJob(jobId) {
@@ -3703,7 +3956,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     });
 
     document.getElementById('btn-clear-done').addEventListener('click', () => {
-      state.jobs = state.jobs.filter(j => j.status !== 'done' && j.status !== 'error');
+      state.jobs = state.jobs.filter(j => j.status !== 'done' && j.status !== 'error' && j.status !== 'cancelled');
       renderJobs();
     });
 
@@ -4043,21 +4296,18 @@ HTML_PAGE = r"""<!DOCTYPE html>
       drainBatchQueue();
     });
 
-    document.getElementById('btn-close-playlist').addEventListener('click', () => {
-      document.getElementById('playlist-card').classList.add('hidden');
-      if (!state.media) document.getElementById('empty-hint').classList.remove('hidden');
-    });
+    document.getElementById('btn-close-playlist').addEventListener('click', () => showScreen('home'));
 
-    document.getElementById('btn-back-playlist').addEventListener('click', () => {
-      document.getElementById('media-card').classList.add('hidden');
-      document.getElementById('playlist-card').classList.remove('hidden');
-    });
+    document.getElementById('btn-back-playlist').addEventListener('click', () => showScreen('playlist'));
 
     async function inspectTargetUrl(rawUrl, fromSearch = false, overrideCookies = null, fromPlaylist = false) {
       const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
       const errBox = document.getElementById('inspect-error');
       const btn = document.getElementById('btn-inspect');
       const lbl = document.getElementById('btn-inspect-label');
+      if (_fetchAbort) _fetchAbort.abort();
+      _fetchAbort = new AbortController();
+      const myAbort = _fetchAbort;
       errBox.classList.add('hidden');
       btn.disabled = true;
       lbl.innerHTML = '<span class="spin"></span>';
@@ -4073,6 +4323,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(reqBody),
+          signal: myAbort.signal,
         });
         const data = await res.json();
         if (!res.ok) {
@@ -4158,35 +4409,40 @@ HTML_PAGE = r"""<!DOCTYPE html>
         setLoadingSkeleton(false);
         if (data.isPlaylist) {
           renderPlaylist(data);
+          showScreen('playlist');
           return;
         }
         state.media = data;
-        document.getElementById('search-card').classList.add('hidden');
-        document.getElementById('playlist-card').classList.add('hidden');
         document.getElementById('btn-back-search').classList.toggle('hidden', !(fromSearch && state.searchResults && state.searchResults.length > 0));
         document.getElementById('btn-back-playlist').classList.toggle('hidden', !(fromPlaylist && state.playlist && state.playlist.entries && state.playlist.entries.length > 0));
         renderMedia();
+        showScreen('media');
       } catch (err) {
+        if (err && err.name === 'AbortError') {
+          setLoadingSkeleton(false);
+          return;
+        }
         setLoadingSkeleton(false);
         setNotice(errBox, 'err', escapeHtml(err.message));
         errBox.classList.remove('hidden');
       } finally {
+        if (_fetchAbort === myAbort) _fetchAbort = null;
         btn.disabled = false;
         syncInputButtons();
       }
     }
 
-    document.getElementById('btn-close-search').addEventListener('click', () => {
-      document.getElementById('search-card').classList.add('hidden');
-      if (!state.media) document.getElementById('empty-hint').classList.remove('hidden');
-    });
+    document.getElementById('btn-close-search').addEventListener('click', () => showScreen('home'));
 
-    document.getElementById('btn-back-search').addEventListener('click', () => {
-      document.getElementById('media-card').classList.add('hidden');
-      document.getElementById('search-card').classList.remove('hidden');
-    });
+    document.getElementById('btn-back-search').addEventListener('click', () => showScreen('search'));
 
     clearBtn.addEventListener('click', () => {
+      if (_fetchAbort) {
+        _fetchAbort.abort();
+        _fetchAbort = null;
+        setLoadingSkeleton(false);
+        showToast('Fetch cancelled');
+      }
       urlInput.value = '';
       syncInputButtons();
       urlInput.focus();
@@ -4265,6 +4521,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
       btn.disabled = true;
       lbl.innerHTML = '<span class="spin"></span>';
+      if (_fetchAbort) _fetchAbort.abort();
+      _fetchAbort = new AbortController();
+      const myAbort = _fetchAbort;
       document.getElementById('media-card').classList.add('hidden');
       document.getElementById('playlist-card').classList.add('hidden');
       document.getElementById('search-card').classList.add('hidden');
@@ -4274,16 +4533,23 @@ HTML_PAGE = r"""<!DOCTYPE html>
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ query: raw }),
+          signal: myAbort.signal,
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Search failed');
         setLoadingSkeleton(false);
         renderSearchResults(data.query || raw, data.results || []);
+        showScreen('search');
       } catch (err) {
+        if (err && err.name === 'AbortError') {
+          setLoadingSkeleton(false);
+          return;
+        }
         setLoadingSkeleton(false);
         setNotice(errBox, 'err', err.message);
         errBox.classList.remove('hidden');
       } finally {
+        if (_fetchAbort === myAbort) _fetchAbort = null;
         btn.disabled = false;
         syncInputButtons();
       }
@@ -4390,13 +4656,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
 
     function setAppView(view) {
-      playerState.view = view;
-      const isPlayer = view === 'player';
-      document.getElementById('downloader-view').classList.toggle('hidden', isPlayer);
-      document.getElementById('player-view').classList.toggle('hidden', !isPlayer);
-      document.getElementById('btn-view-player').classList.toggle('ok', isPlayer);
-      syncMiniBar();
-      if (isPlayer) loadLibrary();
+      if (view === 'player') {
+        showScreen('player', true);
+      } else {
+        const lastDl = [..._navStack].reverse().find(s => s !== 'player') || 'home';
+        showScreen(lastDl, true);
+      }
     }
 
     function syncMiniBar() {
@@ -4752,6 +5017,18 @@ HTML_PAGE = r"""<!DOCTYPE html>
       const v = parseFloat(volBar.value);
       audioEl.volume = v;
       videoEl.volume = v;
+      if (v > 0) _savedVol = v;
+      document.getElementById('icon-vol-on').classList.toggle('hidden', v === 0);
+      document.getElementById('icon-vol-off').classList.toggle('hidden', v !== 0);
+    });
+    document.getElementById('btn-mute').addEventListener('click', () => {
+      const cur = parseFloat(volBar.value);
+      const next = cur > 0 ? 0 : (_savedVol > 0 ? _savedVol : 1);
+      volBar.value = next;
+      audioEl.volume = next;
+      videoEl.volume = next;
+      document.getElementById('icon-vol-on').classList.toggle('hidden', next === 0);
+      document.getElementById('icon-vol-off').classList.toggle('hidden', next !== 0);
     });
 
     document.getElementById('btn-play').addEventListener('click', togglePlayPause);
@@ -4809,8 +5086,19 @@ HTML_PAGE = r"""<!DOCTYPE html>
         return;
       }
       if (e.key === 'Escape') {
+        if (_fetchAbort) {
+          _fetchAbort.abort();
+          _fetchAbort = null;
+          setLoadingSkeleton(false);
+          showToast('Fetch cancelled');
+        }
         document.getElementById('devices-modal').classList.add('hidden');
         if (document.activeElement === urlInput) urlInput.blur();
+        return;
+      }
+      if (e.altKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        goBack();
         return;
       }
       if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
@@ -5460,6 +5748,12 @@ class OmniFetchHandler(BaseHTTPRequestHandler):
                 self.send_json(200, {"ok": True, "launcher": launched})
             except Exception as exc:
                 self.send_json(500, {"error": str(exc)})
+            return
+
+        if path.startswith("/api/cancel/"):
+            tid = path.split("/api/cancel/", 1)[1].strip()
+            ok = cancel_task(tid)
+            self.send_json(200 if ok else 404, {"ok": ok, "taskId": tid})
             return
 
         if path == "/api/shutdown":
